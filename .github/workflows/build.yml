@@ -1,0 +1,26 @@
+name: Build CosmoMesh 3D
+on: [push]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - name: Compile and Package JAR
+        run: |
+          mkdir -p out
+          javac --release 17 -encoding UTF-8 -d out src/*.java
+          echo "Main-Class: Main" > manifest.txt
+          jar cfm CosmoMesh3D.jar manifest.txt -C out .
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: CosmoMesh 3D v1.0.0
+          files: CosmoMesh3D.jar
