@@ -1,6 +1,7 @@
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.*;
+import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
 import java.util.*;
 import java.util.List;
@@ -10,10 +11,11 @@ class BlenderViewport extends JPanel {
     MeshObject activeObj = null;
 
     boolean editMode = false; // false = Object Mode, true = Edit Mode
-    int selectType = 0;       // 0 = Vertex (Вершины), 1 = Face (Полигоны)
+    int selectType = 0;       // 0 = Vertex, 1 = Edge, 2 = Face
     boolean wireframe = false;
 
     int selectedVert = -1;
+    int edgeV1 = -1, edgeV2 = -1;
     int selectedFace = -1;
 
     double camYaw = 38, camPitch = 26, camZoom = 4.2;
@@ -79,15 +81,32 @@ class BlenderViewport extends JPanel {
             return;
         }
 
+        if (editMode && activeObj != null && selectType == 1) {
+            int bestA = -1, bestB = -1;
+            double bestDist = 10.0;
+            for (PolyFace f : activeObj.faces) {
+                for (int i = 0; i < f.v.length; i++) {
+                    int a = f.v[i], b = f.v[(i + 1) % f.v.length];
+                    double[] p1 = project(activeObj.toWorld(activeObj.verts.get(a)));
+                    double[] p2 = project(activeObj.toWorld(activeObj.verts.get(b)));
+                    double d = Line2D.ptSegDist(p1[0], p1[1], p2[0], p2[1], pt.x, pt.y);
+                    if (d < bestDist) { bestDist = d; bestA = a; bestB = b; }
+                }
+            }
+            edgeV1 = bestA; edgeV2 = bestB;
+            onSelectionChanged.run();
+            repaint();
+            return;
+        }
+
         for (int i = lastPolys.size() - 1; i >= 0; i--) {
             PolyDraw pd = lastPolys.get(i);
             if (pd.path.contains(pt)) {
-                if (editMode && pd.owner == activeObj && selectType == 1) {
+                if (editMode && pd.owner == activeObj && selectType == 2) {
                     selectedFace = pd.faceIndex;
                 } else {
                     activeObj = pd.owner;
-                    selectedVert = -1;
-                    selectedFace = -1;
+                    selectedVert = -1; edgeV1 = -1; edgeV2 = -1; selectedFace = -1;
                 }
                 onSelectionChanged.run();
                 repaint();
@@ -110,11 +129,9 @@ class BlenderViewport extends JPanel {
         Graphics2D g = (Graphics2D) g0;
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
-        // Фирменный тёмно-серый фон Blender Viewport
         g.setColor(new Color(56, 56, 56));
         g.fillRect(0, 0, getWidth(), getHeight());
 
-        // Координатная сетка Blender
         for (int i = -100; i <= 100; i += 10) {
             if (i == 0) continue;
             g.setColor(i % 50 == 0 ? new Color(82, 82, 82) : new Color(68, 68, 68));
@@ -124,7 +141,6 @@ class BlenderViewport extends JPanel {
             g.drawLine((int) b1[0], (int) b1[1], (int) b2[0], (int) b2[1]);
         }
 
-        // Главные оси X (красная) и Y/Z (зелёная) на полу
         g.setColor(new Color(175, 65, 65));
         double[] x1 = project(new Vec3(-100, 0, 0)), x2 = project(new Vec3(100, 0, 0));
         g.drawLine((int) x1[0], (int) x1[1], (int) x2[0], (int) x2[1]);
@@ -147,8 +163,8 @@ class BlenderViewport extends JPanel {
                 double shade = Math.max(0.45, Math.min(1.0, 0.55 + 0.45 * Math.max(0, norm.dot(light))));
 
                 Color base = o.color;
-                if (editMode && o == activeObj && selectType == 1 && fi == selectedFace) {
-                    base = new Color(255, 155, 50); // Оранжевая подсветка полигона в Blender
+                if (editMode && o == activeObj && selectType == 2 && fi == selectedFace) {
+                    base = new Color(255, 155, 50);
                 }
                 Color c = new Color(
                     (int)(base.getRed() * shade),
@@ -175,7 +191,6 @@ class BlenderViewport extends JPanel {
         for (PolyDraw pd : polys) {
             g.setColor(pd.fill);
             g.fill(pd.path);
-
             if (pd.owner == activeObj) {
                 g.setColor(editMode ? new Color(255, 145, 35) : new Color(235, 130, 30));
             } else {
@@ -184,18 +199,27 @@ class BlenderViewport extends JPanel {
             g.draw(pd.path);
         }
 
-        // Отрисовка вершин (Vertices) в режиме Edit Mode
+        // Подсветка выбранного ребра (Edge Select)
+        if (editMode && activeObj != null && selectType == 1 && edgeV1 >= 0 && edgeV2 >= 0) {
+            double[] p1 = project(activeObj.toWorld(activeObj.verts.get(edgeV1)));
+            double[] p2 = project(activeObj.toWorld(activeObj.verts.get(edgeV2)));
+            g.setColor(Color.WHITE);
+            g.setStroke(new BasicStroke(3.2f));
+            g.drawLine((int) p1[0], (int) p1[1], (int) p2[0], (int) p2[1]);
+            g.setStroke(new BasicStroke(1f));
+        }
+
+        // Отрисовка вершин (Vertices)
         if (editMode && activeObj != null) {
             for (int i = 0; i < activeObj.verts.size(); i++) {
                 double[] pr = project(activeObj.toWorld(activeObj.verts.get(i)));
-                boolean isSel = (selectType == 0 && i == selectedVert);
+                boolean isSel = (selectType == 0 && i == selectedVert) || (selectType == 1 && (i == edgeV1 || i == edgeV2));
                 g.setColor(isSel ? Color.WHITE : new Color(255, 140, 20));
                 int r = isSel ? 5 : 3;
                 g.fillRect((int) pr[0] - r, (int) pr[1] - r, r * 2, r * 2);
             }
         }
 
-        // 3D-курсор Blender в центре координат (красно-белый круг с перекрестием)
         double[] cur = project(new Vec3(0, 0, 0));
         int cx = (int) cur[0], cy = (int) cur[1];
         g.setColor(Color.WHITE);
@@ -204,7 +228,6 @@ class BlenderViewport extends JPanel {
         g.drawLine(cx - 10, cy, cx + 10, cy);
         g.drawLine(cx, cy - 10, cx, cy + 10);
 
-        // Гизмо-оси в правом верхнем углу (как в Blender)
         int gx = getWidth() - 55, gy = 55;
         double yaw = Math.toRadians(camYaw), pitch = Math.toRadians(camPitch);
         Vec3[] axes = { new Vec3(26, 0, 0), new Vec3(0, 26, 0), new Vec3(0, 0, 26) };
