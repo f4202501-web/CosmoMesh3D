@@ -21,6 +21,7 @@ class CosmoMeshFrame extends JFrame {
     private JList<String> outlinerList;
     private JLabel statusLabel, polyStatsLabel;
     private JComboBox<String> cbMode, cbSelectType;
+    private JToggleButton btnWire;
     private JPanel editToolsPanel;
 
     private JSpinner spX, spY, spZ, spRotX, spRotY, spRotZ, spScaleX, spScaleY, spScaleZ;
@@ -34,7 +35,7 @@ class CosmoMeshFrame extends JFrame {
     private final Color BL_TEXT = new Color(225, 225, 225);
 
     CosmoMeshFrame() {
-        setTitle("CosmoMesh 3D v2.1 — Полигональное моделирование [Scene.cmesh]");
+        setTitle("CosmoMesh 3D v2.2 — Полигональное моделирование [Scene.cmesh]");
         setIconImage(createBlenderLogo());
         Dimension scr = Toolkit.getDefaultToolkit().getScreenSize();
         setSize(Math.min(1240, scr.width - 20), Math.min(760, scr.height - 40));
@@ -51,12 +52,48 @@ class CosmoMeshFrame extends JFrame {
         add(buildStatusBar(), BorderLayout.SOUTH);
 
         addPrimitive("Cube");
+        setupBlenderHotkeys();
+    }
 
-        viewport.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, 0), "toggleTab");
-        viewport.getActionMap().put("toggleTab", new AbstractAction() {
-            public void actionPerformed(ActionEvent e) {
+    private void setupBlenderHotkeys() {
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(e -> {
+            if (e.getID() != KeyEvent.KEY_PRESSED) return false;
+            Component focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+            boolean typingInField = (focus instanceof JTextField && !(focus.getParent() instanceof JSpinner.DefaultEditor));
+            if (typingInField) return false;
+
+            int code = e.getKeyCode();
+            if (code == KeyEvent.VK_TAB) {
+                if (focus != null) viewport.requestFocusInWindow();
                 cbMode.setSelectedIndex(viewport.editMode ? 0 : 1);
+                return true;
             }
+            if (e.isControlDown() && code == KeyEvent.VK_S) {
+                exportFile(true);
+                return true;
+            }
+            if (code == KeyEvent.VK_Z) {
+                viewport.wireframe = !viewport.wireframe;
+                btnWire.setSelected(viewport.wireframe);
+                viewport.repaint();
+                return true;
+            }
+            if (code == KeyEvent.VK_X || code == KeyEvent.VK_DELETE) {
+                deleteActiveObject();
+                return true;
+            }
+            if (viewport.editMode) {
+                if (code == KeyEvent.VK_1) { cbSelectType.setSelectedIndex(0); return true; }
+                if (code == KeyEvent.VK_2) { cbSelectType.setSelectedIndex(1); return true; }
+                if (code == KeyEvent.VK_3) { cbSelectType.setSelectedIndex(2); return true; }
+                if (code == KeyEvent.VK_E) { extrudeSelectedFace(); return true; }
+                if (code == KeyEvent.VK_I) { insetSelectedFace(); return true; }
+            }
+            if (code == KeyEvent.VK_NUMPAD1 || code == KeyEvent.VK_F1) { viewport.camYaw = 0; viewport.camPitch = 0; viewport.repaint(); return true; }
+            if (code == KeyEvent.VK_NUMPAD3 || code == KeyEvent.VK_F2) { viewport.camYaw = 90; viewport.camPitch = 0; viewport.repaint(); return true; }
+            if (code == KeyEvent.VK_NUMPAD7 || code == KeyEvent.VK_F3) { viewport.camYaw = 0; viewport.camPitch = 89.9; viewport.repaint(); return true; }
+            if (code == KeyEvent.VK_NUMPAD0 || code == KeyEvent.VK_F4) { viewport.camYaw = 38; viewport.camPitch = 26; viewport.repaint(); return true; }
+            return false;
         });
     }
 
@@ -74,7 +111,6 @@ class CosmoMeshFrame extends JFrame {
         g.dispose();
         return img;
     }
-
     private JPanel buildTopHeader() {
         JPanel top = new JPanel(new BorderLayout());
         top.setBackground(BL_DARK);
@@ -90,7 +126,7 @@ class CosmoMeshFrame extends JFrame {
             viewport.activeObj = objects.isEmpty() ? null : objects.get(0);
             refreshOutliner(); syncUIFromSelection(); viewport.repaint();
         })));
-        mFile.add(darkItem("Save / Export (.OBJ / .STL / .PLY / .CMESH)...", () -> exportFile(true)));
+        mFile.add(darkItem("Save / Export [Ctrl+S]...", () -> exportFile(true)));
         mFile.addSeparator();
         mFile.add(darkItem("Quit (Выход)", () -> System.exit(0)));
 
@@ -100,12 +136,12 @@ class CosmoMeshFrame extends JFrame {
         }
 
         JMenu mMesh = darkMenu("Mesh & Modifiers");
-        mMesh.add(darkItem("Extrude Face (Выдавить полигон)", this::extrudeSelectedFace));
-        mMesh.add(darkItem("Inset / Scale Face (Сузить полигон)", this::insetSelectedFace));
-        mMesh.add(darkItem("Subdivide (Разбить полигоны на 4)", this::subdivideMesh));
-        mMesh.add(darkItem("Mirror Modifier (Зеркальная копия)", this::mirrorActiveObject));
+        mMesh.add(darkItem("Extrude Face [E] (Выдавить)", this::extrudeSelectedFace));
+        mMesh.add(darkItem("Inset Face [I] (Сузить)", this::insetSelectedFace));
+        mMesh.add(darkItem("Subdivide (Разбить полигоны)", this::subdivideMesh));
+        mMesh.add(darkItem("Mirror Modifier (Зеркало)", this::mirrorActiveObject));
         mMesh.addSeparator();
-        mMesh.add(darkItem("Delete Object (Удалить объект)", this::deleteActiveObject));
+        mMesh.add(darkItem("Delete Object [X / Del]", this::deleteActiveObject));
 
         JMenu mScript = darkMenu("Scripting (Плагины)");
         mScript.add(darkItem("Open Script Console & Plugins...", () -> CosmoPlugins.openScriptingDialog(this, objects, () -> {
@@ -118,7 +154,7 @@ class CosmoMeshFrame extends JFrame {
         JPanel modeBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
         modeBar.setBackground(BL_PANEL);
 
-        cbMode = new JComboBox<>(new String[]{"Object Mode (Объекты)", "Edit Mode (Полигоны)"});
+        cbMode = new JComboBox<>(new String[]{"Object Mode [Tab]", "Edit Mode [Tab]"});
         cbMode.setBackground(BL_DARK);
         cbMode.setForeground(BL_ORANGE);
         cbMode.setFont(new Font("Tahoma", Font.BOLD, 12));
@@ -130,7 +166,7 @@ class CosmoMeshFrame extends JFrame {
             viewport.repaint();
         });
 
-        cbSelectType = new JComboBox<>(new String[]{"Vertex Select (Вершины)", "Edge Select (Рёбра)", "Face Select (Полигоны)"});
+        cbSelectType = new JComboBox<>(new String[]{"Vertex [1]", "Edge [2]", "Face [3]"});
         cbSelectType.setBackground(BL_DARK);
         cbSelectType.setForeground(BL_TEXT);
         cbSelectType.addActionListener(e -> {
@@ -140,7 +176,7 @@ class CosmoMeshFrame extends JFrame {
             viewport.repaint();
         });
 
-        JToggleButton btnWire = new JToggleButton("Wireframe (Сетка)");
+        btnWire = new JToggleButton("Wireframe [Z]");
         btnWire.setBackground(BL_DARK);
         btnWire.setForeground(BL_TEXT);
         btnWire.addActionListener(e -> { viewport.wireframe = btnWire.isSelected(); viewport.repaint(); });
@@ -150,9 +186,9 @@ class CosmoMeshFrame extends JFrame {
         editToolsPanel.setVisible(false);
         editToolsPanel.add(new JLabel("<html><font color='#cccccc'>Выделение:</font></html>"));
         editToolsPanel.add(cbSelectType);
-        editToolsPanel.add(blenderBtn("Extrude (Выдавить)", true, this::extrudeSelectedFace));
-        editToolsPanel.add(blenderBtn("Inset (Сузить)", false, this::insetSelectedFace));
-        editToolsPanel.add(blenderBtn("Subdivide (Разбить)", false, this::subdivideMesh));
+        editToolsPanel.add(blenderBtn("Extrude [E]", true, this::extrudeSelectedFace));
+        editToolsPanel.add(blenderBtn("Inset [I]", false, this::insetSelectedFace));
+        editToolsPanel.add(blenderBtn("Subdivide", false, this::subdivideMesh));
 
         modeBar.add(cbMode);
         modeBar.add(editToolsPanel);
@@ -168,13 +204,13 @@ class CosmoMeshFrame extends JFrame {
         JPanel left = new JPanel();
         left.setLayout(new BoxLayout(left, BoxLayout.Y_AXIS));
         left.setBackground(BL_DARK);
-        left.setPreferredSize(new Dimension(112, 0));
+        left.setPreferredSize(new Dimension(115, 0));
         left.setBorder(new MatteBorder(0, 0, 0, 1, BL_BORDER));
 
         left.add(sectionLbl("  Add Mesh"));
         for (String p : new String[]{"Cube", "Plane", "UV Sphere", "Cylinder", "Cone", "Torus"}) {
             JButton b = blenderBtn("+ " + p, false, () -> addPrimitive(p));
-            b.setMaximumSize(new Dimension(104, 25));
+            b.setMaximumSize(new Dimension(107, 25));
             b.setAlignmentX(Component.CENTER_ALIGNMENT);
             left.add(b);
             left.add(Box.createVerticalStrut(3));
@@ -183,22 +219,22 @@ class CosmoMeshFrame extends JFrame {
         left.add(Box.createVerticalStrut(8));
         left.add(sectionLbl("  Modifiers"));
         JButton btnMir = blenderBtn("Mirror (Зеркало)", true, this::mirrorActiveObject);
-        btnMir.setMaximumSize(new Dimension(104, 25));
+        btnMir.setMaximumSize(new Dimension(107, 25));
         btnMir.setAlignmentX(Component.CENTER_ALIGNMENT);
         left.add(btnMir);
 
         left.add(Box.createVerticalStrut(8));
         left.add(sectionLbl("  Camera View"));
-        left.add(navBtn("Front (Спереди)", 0, 0));
-        left.add(navBtn("Top (Сверху)", 0, 89.9));
-        left.add(navBtn("Right (Справа)", 90, 0));
-        left.add(navBtn("Iso (3D Вид)", 38, 26));
+        left.add(navBtn("Front [F1]", 0, 0));
+        left.add(navBtn("Right [F2]", 90, 0));
+        left.add(navBtn("Top [F3]", 0, 89.9));
+        left.add(navBtn("Iso [F4]", 38, 26));
         return left;
     }
 
     private JButton navBtn(String text, double yaw, double pitch) {
         JButton b = blenderBtn(text, false, () -> { viewport.camYaw = yaw; viewport.camPitch = pitch; viewport.repaint(); });
-        b.setMaximumSize(new Dimension(104, 23));
+        b.setMaximumSize(new Dimension(107, 23));
         b.setAlignmentX(Component.CENTER_ALIGNMENT);
         return b;
     }
@@ -284,118 +320,17 @@ class CosmoMeshFrame extends JFrame {
         right.add(new JScrollPane(props), BorderLayout.CENTER);
         return right;
     }
+
     private JPanel buildStatusBar() {
         JPanel sb = new JPanel(new BorderLayout());
         sb.setBackground(BL_DARK);
         sb.setBorder(new MatteBorder(1, 0, 0, 0, BL_BORDER));
-        statusLabel = new JLabel("  CosmoMesh 3D v2.1 | Tab — Edit/Object Mode | ЛКМ — выбор | Зажать мышь — вращать камеру");
+        statusLabel = new JLabel("  Бинды: Tab — Edit/Object | 1/2/3 — Верш/Рёбра/Грани | E — Extrude | I — Inset | Z — Сетка | F1-F4 — Виды | Ctrl+S — Сохранить");
         statusLabel.setForeground(new Color(180, 180, 180));
         statusLabel.setFont(new Font("Tahoma", Font.PLAIN, 11));
         statusLabel.setPreferredSize(new Dimension(0, 22));
         sb.add(statusLabel, BorderLayout.WEST);
         return sb;
-    }
-
-    private JMenu darkMenu(String title) { JMenu m = new JMenu(title); m.setForeground(BL_TEXT); return m; }
-    private JMenuItem darkItem(String title, Runnable r) { JMenuItem mi = new JMenuItem(title); mi.addActionListener(e -> r.run()); return mi; }
-
-    private JLabel sectionLbl(String text) {
-        JLabel l = new JLabel(text);
-        l.setForeground(new Color(165, 175, 190));
-        l.setFont(new Font("Tahoma", Font.BOLD, 11));
-        l.setBorder(new EmptyBorder(3, 0, 3, 0));
-        l.setAlignmentX(Component.LEFT_ALIGNMENT);
-        return l;
-    }
-
-    private JButton blenderBtn(String text, boolean accent, Runnable act) {
-        JButton b = new JButton(text);
-        b.setBackground(accent ? BL_ORANGE : new Color(64, 64, 64));
-        b.setForeground(accent ? Color.BLACK : BL_TEXT);
-        b.setFont(new Font("Tahoma", accent ? Font.BOLD : Font.PLAIN, 11));
-        b.setFocusPainted(false);
-        b.setBorder(new LineBorder(BL_BORDER));
-        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        b.addActionListener(e -> act.run());
-        return b;
-    }
-
-    private JSpinner propRow(JPanel p, String label, double min, double max, double val, double step) {
-        JPanel row = new JPanel(new BorderLayout(6, 0));
-        row.setBackground(BL_PANEL);
-        row.setMaximumSize(new Dimension(260, 23));
-        row.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JLabel l = new JLabel(label);
-        l.setForeground(BL_TEXT);
-        l.setFont(new Font("Tahoma", Font.PLAIN, 11));
-        l.setPreferredSize(new Dimension(75, 21));
-        JSpinner sp = new JSpinner(new SpinnerNumberModel(val, min, max, step));
-        sp.addChangeListener(e -> applyUIToSelection());
-        row.add(l, BorderLayout.WEST);
-        row.add(sp, BorderLayout.CENTER);
-        p.add(row);
-        p.add(Box.createVerticalStrut(2));
-        return sp;
-    }
-
-    private double roundVal(double v) {
-        if (Math.abs(v) < 0.001) return 0.0;
-        return Math.round(v * 10.0) / 10.0;
-    }
-
-    private void applyMaterial(String matName, Color c, boolean metallicOrSmooth) {
-        if (viewport.activeObj == null && !objects.isEmpty()) {
-            viewport.activeObj = objects.get(0);
-        }
-        if (viewport.activeObj == null) return;
-        viewport.activeObj.color = c;
-        viewport.activeObj.smoothShading = metallicOrSmooth;
-        statusLabel.setText("  Назначен материал «" + matName + "» для объекта " + viewport.activeObj.name);
-        viewport.repaint();
-    }
-
-    private void addPrimitive(String type) {
-        MeshObject obj = new MeshObject(type + "." + String.format("%03d", objCounter++), type);
-        objects.add(obj);
-        viewport.activeObj = obj;
-        viewport.selectedVert = -1; viewport.edgeV1 = -1; viewport.edgeV2 = -1; viewport.selectedFace = -1;
-        refreshOutliner();
-        syncUIFromSelection();
-        viewport.repaint();
-    }
-
-    private void refreshOutliner() {
-        outlinerModel.clear();
-        for (MeshObject o : objects) outlinerModel.addElement("  " + o.name + " [" + o.faces.size() + " poly]");
-    }
-
-    private void syncUIFromSelection() {
-        MeshObject o = viewport.activeObj;
-        if (o == null) return;
-        updatingUI = true;
-        polyStatsLabel.setText("Object: " + o.name + " | Verts: " + o.verts.size() + " | Faces: " + o.faces.size());
-
-        if (viewport.editMode && viewport.selectType == 0 && viewport.selectedVert >= 0 && viewport.selectedVert < o.verts.size()) {
-            Vec3 v = o.verts.get(viewport.selectedVert);
-            spX.setValue(roundVal(v.x)); spY.setValue(roundVal(v.y)); spZ.setValue(roundVal(v.z));
-            statusLabel.setText("  Edit Mode: Выбрана вершина #" + viewport.selectedVert);
-        } else if (viewport.editMode && viewport.selectType == 1 && viewport.edgeV1 >= 0 && viewport.edgeV2 >= 0) {
-            Vec3 mid = o.verts.get(viewport.edgeV1).add(o.verts.get(viewport.edgeV2)).mul(0.5);
-            spX.setValue(roundVal(mid.x)); spY.setValue(roundVal(mid.y)); spZ.setValue(roundVal(mid.z));
-            statusLabel.setText("  Edit Mode: Выбрано ребро (" + viewport.edgeV1 + " - " + viewport.edgeV2 + ")");
-        } else {
-            spX.setValue(roundVal(o.pos.x)); spY.setValue(roundVal(o.pos.y)); spZ.setValue(roundVal(o.pos.z));
-            spRotX.setValue(roundVal(o.rot.x)); spRotY.setValue(roundVal(o.rot.y)); spRotZ.setValue(roundVal(o.rot.z));
-            spScaleX.setValue(roundVal(o.scale.x)); spScaleY.setValue(roundVal(o.scale.y)); spScaleZ.setValue(roundVal(o.scale.z));
-            if (viewport.editMode && viewport.selectType == 2) {
-                statusLabel.setText(viewport.selectedFace >= 0
-                    ? "  Edit Mode: Выбран полигон #" + viewport.selectedFace + " — нажмите Extrude или Inset!"
-                    : "  Edit Mode (Face Select): Кликните по грани модели");
-            } else {
-                statusLabel.setText("  Object Mode: " + o.name + " | Полигонов: " + o.faces.size());
-            }
-        }
-        updatingUI = false;
     }
     private void applyUIToSelection() {
         if (updatingUI || viewport.activeObj == null) return;
@@ -422,14 +357,13 @@ class CosmoMeshFrame extends JFrame {
     private void mirrorActiveObject() {
         if (viewport.activeObj == null) return;
         MeshObject mirror = viewport.activeObj.createMirrorCopy();
-        objects.add(mirror);
-        viewport.activeObj = mirror;
+        objects.add(mirror); viewport.activeObj = mirror;
         refreshOutliner(); syncUIFromSelection(); viewport.repaint();
     }
 
     private void extrudeSelectedFace() {
         if (viewport.activeObj == null || viewport.selectedFace < 0) {
-            JOptionPane.showMessageDialog(this, "Сначала переключитесь в Face Select (Полигоны) и кликните по грани!");
+            JOptionPane.showMessageDialog(this, "Сначала переключитесь в Face Select [3] и кликните по грани!");
             return;
         }
         String inp = JOptionPane.showInputDialog(this, "Высота выдавливания полигона (Extrude, мм):", "10");
@@ -443,13 +377,12 @@ class CosmoMeshFrame extends JFrame {
 
     private void insetSelectedFace() {
         if (viewport.activeObj == null || viewport.selectedFace < 0) {
-            JOptionPane.showMessageDialog(this, "Сначала выберите полигон (Face Select) кликом по модели!");
+            JOptionPane.showMessageDialog(this, "Сначала выберите полигон [3] кликом по модели!");
             return;
         }
         viewport.activeObj.scaleFace(viewport.selectedFace, 0.7);
         viewport.repaint();
     }
-
     private void subdivideMesh() {
         if (viewport.activeObj == null) return;
         viewport.activeObj.subdivide();
@@ -473,13 +406,8 @@ class CosmoMeshFrame extends JFrame {
             "CMESH (.cmesh) — Проект CosmoMesh 3D (сохраняет сцену)"
         };
         String choice = (String) JOptionPane.showInputDialog(
-            this,
-            "Выберите формат файла для сохранения модели:",
-            "Сохранить модель как... (Выбор стандарта)",
-            JOptionPane.QUESTION_MESSAGE,
-            null,
-            formats,
-            asObj ? formats[0] : formats[1]
+            this, "Выберите формат файла для сохранения модели:", "Сохранить модель как...",
+            JOptionPane.QUESTION_MESSAGE, null, formats, asObj ? formats[0] : formats[1]
         );
         if (choice == null) return;
 
@@ -488,14 +416,10 @@ class CosmoMeshFrame extends JFrame {
         else if (choice.startsWith("PLY")) ext = ".ply";
         else if (choice.startsWith("CMESH")) ext = ".cmesh";
 
-        if (ext.equals(".cmesh")) {
-            CosmoPlugins.saveScene(this, objects);
-            return;
-        }
+        if (ext.equals(".cmesh")) { CosmoPlugins.saveScene(this, objects); return; }
 
         FileDialog fd = new FileDialog(this, "Сохранить 3D-модель (" + ext.toUpperCase() + ")", FileDialog.SAVE);
-        fd.setFile("Model_1" + ext);
-        fd.setVisible(true);
+        fd.setFile("Model_1" + ext); fd.setVisible(true);
         if (fd.getFile() == null) return;
         File f = new File(fd.getDirectory(), fd.getFile());
         if (!f.getName().toLowerCase().endsWith(ext)) f = new File(f.getParentFile(), f.getName() + ext);
