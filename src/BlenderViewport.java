@@ -163,7 +163,7 @@ class BlenderViewport extends JPanel {
 
                 // Отсечение невидимых задних граней (Backface Culling)
                 double[] pn0 = project(v0), pn1 = project(v0.add(norm));
-                if (!wireframe && o.color.getAlpha() == 255 && (pn1[2] - pn0[2]) < -0.02) {
+                if (!wireframe && o.color.getAlpha() == 255 && (pn1[2] - pn0[2]) > 0.02) {
                     continue;
                 }
 
@@ -195,7 +195,6 @@ class BlenderViewport extends JPanel {
                 }
                 path.closePath();
 
-                // Комбинированная глубина (70% средняя + 30% ближайшая точка), чтобы накладные детали не проваливались
                 double sortDepth = (avgD / f.v.length) * 0.7 + maxD * 0.3;
                 polys.add(new PolyDraw(sortDepth, path, c, o, fi));
             }
