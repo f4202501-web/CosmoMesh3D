@@ -161,12 +161,6 @@ class BlenderViewport extends JPanel {
                 Vec3 v0 = wv.get(f.v[0]), v1 = wv.get(f.v[1]), v2 = wv.get(f.v[2]);
                 Vec3 norm = v1.sub(v0).cross(v2.sub(v0)).normalize();
 
-                // Отсечение невидимых задних граней (Backface Culling)
-                double[] pn0 = project(v0), pn1 = project(v0.add(norm));
-                if (!wireframe && o.color.getAlpha() == 255 && (pn1[2] - pn0[2]) > 0.02) {
-                    continue;
-                }
-
                 double diff = Math.max(0, norm.dot(light));
                 double shade = o.smoothShading
                     ? Math.max(0.35, Math.min(1.0, 0.40 + 0.60 * Math.pow(diff, 0.7)))
@@ -186,17 +180,15 @@ class BlenderViewport extends JPanel {
                 );
 
                 Path2D path = new Path2D.Double();
-                double maxD = -1e9, avgD = 0;
+                double maxD = -1e9;
                 for (int i = 0; i < f.v.length; i++) {
                     double[] pr = project(wv.get(f.v[i]));
                     if (i == 0) path.moveTo(pr[0], pr[1]); else path.lineTo(pr[0], pr[1]);
-                    avgD += pr[2];
                     if (pr[2] > maxD) maxD = pr[2];
                 }
                 path.closePath();
 
-                double sortDepth = (avgD / f.v.length) * 0.7 + maxD * 0.3;
-                polys.add(new PolyDraw(sortDepth, path, c, o, fi));
+                polys.add(new PolyDraw(maxD, path, c, o, fi));
             }
         }
 
