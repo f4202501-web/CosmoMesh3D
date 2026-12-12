@@ -38,77 +38,70 @@ class MeshObject {
 
     void buildPrimitive() {
         verts.clear(); faces.clear();
-        switch (type) {
-            case "Plane" -> {
-                verts.addAll(List.of(new Vec3(-15,0,-15), new Vec3(15,0,-15), new Vec3(15,0,15), new Vec3(-15,0,15)));
-                faces.add(new PolyFace(0, 3, 2, 1));
+        if ("Plane".equals(type)) {
+            verts.addAll(Arrays.asList(new Vec3(-15,0,-15), new Vec3(15,0,-15), new Vec3(15,0,15), new Vec3(-15,0,15)));
+            faces.add(new PolyFace(0, 3, 2, 1));
+        } else if ("Cube".equals(type)) {
+            verts.addAll(Arrays.asList(
+                new Vec3(-12,-12,-12), new Vec3(12,-12,-12), new Vec3(12,12,-12), new Vec3(-12,12,-12),
+                new Vec3(-12,-12, 12), new Vec3(12,-12, 12), new Vec3(12,12, 12), new Vec3(-12,12, 12)
+            ));
+            faces.add(new PolyFace(0,3,2,1)); faces.add(new PolyFace(4,5,6,7)); faces.add(new PolyFace(0,1,5,4));
+            faces.add(new PolyFace(2,3,7,6)); faces.add(new PolyFace(0,4,7,3)); faces.add(new PolyFace(1,2,6,5));
+        } else if ("Cylinder".equals(type)) {
+            int segs = 16;
+            for (int i = 0; i < segs; i++) {
+                double a = 2 * Math.PI * i / segs;
+                verts.add(new Vec3(Math.cos(a) * 12, -14, Math.sin(a) * 12));
+                verts.add(new Vec3(Math.cos(a) * 12, 14, Math.sin(a) * 12));
             }
-            case "Cube" -> {
-                verts.addAll(List.of(
-                    new Vec3(-12,-12,-12), new Vec3(12,-12,-12), new Vec3(12,12,-12), new Vec3(-12,12,-12),
-                    new Vec3(-12,-12, 12), new Vec3(12,-12, 12), new Vec3(12,12, 12), new Vec3(-12,12, 12)
-                ));
-                faces.add(new PolyFace(0,3,2,1)); faces.add(new PolyFace(4,5,6,7)); faces.add(new PolyFace(0,1,5,4));
-                faces.add(new PolyFace(2,3,7,6)); faces.add(new PolyFace(0,4,7,3)); faces.add(new PolyFace(1,2,6,5));
+            int[] bot = new int[segs], top = new int[segs];
+            for (int i = 0; i < segs; i++) {
+                int n = (i + 1) % segs;
+                faces.add(new PolyFace(i * 2, i * 2 + 1, n * 2 + 1, n * 2));
+                bot[segs - 1 - i] = i * 2; top[i] = i * 2 + 1;
             }
-            case "Cylinder" -> {
-                int segs = 16;
-                for (int i = 0; i < segs; i++) {
-                    double a = 2 * Math.PI * i / segs;
-                    verts.add(new Vec3(Math.cos(a) * 12, -14, Math.sin(a) * 12));
-                    verts.add(new Vec3(Math.cos(a) * 12, 14, Math.sin(a) * 12));
-                }
-                int[] bot = new int[segs], top = new int[segs];
-                for (int i = 0; i < segs; i++) {
-                    int n = (i + 1) % segs;
-                    faces.add(new PolyFace(i * 2, i * 2 + 1, n * 2 + 1, n * 2));
-                    bot[segs - 1 - i] = i * 2; top[i] = i * 2 + 1;
-                }
-                faces.add(new PolyFace(bot)); faces.add(new PolyFace(top));
+            faces.add(new PolyFace(bot)); faces.add(new PolyFace(top));
+        } else if ("Cone".equals(type)) {
+            int segs = 16;
+            verts.add(new Vec3(0, 16, 0));
+            int[] bot = new int[segs];
+            for (int i = 0; i < segs; i++) {
+                double a = 2 * Math.PI * i / segs;
+                verts.add(new Vec3(Math.cos(a) * 14, -14, Math.sin(a) * 14));
+                bot[segs - 1 - i] = i + 1;
             }
-            case "Cone" -> {
-                int segs = 16;
-                verts.add(new Vec3(0, 16, 0));
-                int[] bot = new int[segs];
-                for (int i = 0; i < segs; i++) {
-                    double a = 2 * Math.PI * i / segs;
-                    verts.add(new Vec3(Math.cos(a) * 14, -14, Math.sin(a) * 14));
-                    bot[segs - 1 - i] = i + 1;
+            for (int i = 0; i < segs; i++) faces.add(new PolyFace(0, (i + 1) % segs + 1, i + 1));
+            faces.add(new PolyFace(bot));
+        } else if ("UV Sphere".equals(type)) {
+            int rings = 10, sectors = 16;
+            for (int r = 0; r <= rings; r++) {
+                double v = Math.PI * r / rings, y = Math.cos(v) * 15, rad = Math.sin(v) * 15;
+                for (int s = 0; s < sectors; s++) {
+                    double u = 2 * Math.PI * s / sectors;
+                    verts.add(new Vec3(Math.cos(u) * rad, y, Math.sin(u) * rad));
                 }
-                for (int i = 0; i < segs; i++) faces.add(new PolyFace(0, (i + 1) % segs + 1, i + 1));
-                faces.add(new PolyFace(bot));
             }
-            case "UV Sphere" -> {
-                int rings = 10, sectors = 16;
-                for (int r = 0; r <= rings; r++) {
-                    double v = Math.PI * r / rings, y = Math.cos(v) * 15, rad = Math.sin(v) * 15;
-                    for (int s = 0; s < sectors; s++) {
-                        double u = 2 * Math.PI * s / sectors;
-                        verts.add(new Vec3(Math.cos(u) * rad, y, Math.sin(u) * rad));
-                    }
+            for (int r = 0; r < rings; r++)
+                for (int s = 0; s < sectors; s++) {
+                    int ns = (s + 1) % sectors;
+                    faces.add(new PolyFace(r * sectors + s, r * sectors + ns, (r + 1) * sectors + ns, (r + 1) * sectors + s));
                 }
-                for (int r = 0; r < rings; r++)
-                    for (int s = 0; s < sectors; s++) {
-                        int ns = (s + 1) % sectors;
-                        faces.add(new PolyFace(r * sectors + s, r * sectors + ns, (r + 1) * sectors + ns, (r + 1) * sectors + s));
-                    }
+        } else if ("Torus".equals(type)) {
+            int mainSegs = 18, tubeSegs = 10;
+            double R = 14, r = 5;
+            for (int i = 0; i < mainSegs; i++) {
+                double u = 2 * Math.PI * i / mainSegs;
+                for (int j = 0; j < tubeSegs; j++) {
+                    double v = 2 * Math.PI * j / tubeSegs;
+                    verts.add(new Vec3((R + r * Math.cos(v)) * Math.cos(u), r * Math.sin(v), (R + r * Math.cos(v)) * Math.sin(u)));
+                }
             }
-            case "Torus" -> {
-                int mainSegs = 18, tubeSegs = 10;
-                double R = 14, r = 5;
-                for (int i = 0; i < mainSegs; i++) {
-                    double u = 2 * Math.PI * i / mainSegs;
-                    for (int j = 0; j < tubeSegs; j++) {
-                        double v = 2 * Math.PI * j / tubeSegs;
-                        verts.add(new Vec3((R + r * Math.cos(v)) * Math.cos(u), r * Math.sin(v), (R + r * Math.cos(v)) * Math.sin(u)));
-                    }
-                }
-                for (int i = 0; i < mainSegs; i++) {
-                    int ni = (i + 1) % mainSegs;
-                    for (int j = 0; j < tubeSegs; j++) {
-                        int nj = (j + 1) % tubeSegs;
-                        faces.add(new PolyFace(i * tubeSegs + j, ni * tubeSegs + j, ni * tubeSegs + nj, i * tubeSegs + nj));
-                    }
+            for (int i = 0; i < mainSegs; i++) {
+                int ni = (i + 1) % mainSegs;
+                for (int j = 0; j < tubeSegs; j++) {
+                    int nj = (j + 1) % tubeSegs;
+                    faces.add(new PolyFace(i * tubeSegs + j, ni * tubeSegs + j, ni * tubeSegs + nj, i * tubeSegs + nj));
                 }
             }
         }
@@ -175,6 +168,23 @@ class MeshObject {
         faces = nextFaces;
     }
 
+    MeshObject createMirrorCopy() {
+        MeshObject copy = new MeshObject(name + "_Mirror", type);
+        copy.verts.clear();
+        copy.faces.clear();
+        for (Vec3 v : verts) copy.verts.add(new Vec3(-v.x, v.y, v.z));
+        for (PolyFace f : faces) {
+            int[] rev = new int[f.v.length];
+            for (int i = 0; i < f.v.length; i++) rev[i] = f.v[f.v.length - 1 - i];
+            copy.faces.add(new PolyFace(rev));
+        }
+        copy.pos = new Vec3(-pos.x, pos.y, pos.z);
+        copy.rot = new Vec3(rot.x, -rot.y, -rot.z);
+        copy.scale = new Vec3(scale.x, scale.y, scale.z);
+        copy.color = color;
+        return copy;
+    }
+
     Vec3 toWorld(Vec3 v) {
         double px = v.x * scale.x, py = v.y * scale.y, pz = v.z * scale.z;
         double rx = Math.toRadians(rot.x), ry = Math.toRadians(rot.y), rz = Math.toRadians(rot.z);
@@ -204,7 +214,7 @@ class MeshExporter {
             }
             vOffset += o.verts.size();
         }
-        Files.writeString(f.toPath(), sb.toString(), StandardCharsets.UTF_8);
+        Files.write(f.toPath(), sb.toString().getBytes(StandardCharsets.UTF_8));
     }
 
     static void exportStl(File f, List<MeshObject> objects) throws Exception {
@@ -224,6 +234,34 @@ class MeshExporter {
             }
         }
         sb.append("endsolid CosmoMesh3D\n");
-        Files.writeString(f.toPath(), sb.toString(), StandardCharsets.UTF_8);
+        Files.write(f.toPath(), sb.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    static void exportPly(File f, List<MeshObject> objects) throws Exception {
+        List<Vec3> allVerts = new ArrayList<>();
+        List<int[]> allFaces = new ArrayList<>();
+        int vOffset = 0;
+        for (MeshObject o : objects) {
+            for (Vec3 v : o.verts) allVerts.add(o.toWorld(v));
+            for (PolyFace pf : o.faces) {
+                int[] fIdx = new int[pf.v.length];
+                for (int i = 0; i < pf.v.length; i++) fIdx[i] = pf.v[i] + vOffset;
+                allFaces.add(fIdx);
+            }
+            vOffset += o.verts.size();
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("ply\nformat ascii 1.0\ncomment Exported from CosmoMesh 3D\n");
+        sb.append("element vertex ").append(allVerts.size()).append("\n");
+        sb.append("property float x\nproperty float y\nproperty float z\n");
+        sb.append("element face ").append(allFaces.size()).append("\n");
+        sb.append("property list uchar int vertex_indices\nend_header\n");
+        for (Vec3 v : allVerts) sb.append(String.format(Locale.US, "%.4f %.4f %.4f\n", v.x, v.y, v.z));
+        for (int[] face : allFaces) {
+            sb.append(face.length);
+            for (int idx : face) sb.append(" ").append(idx);
+            sb.append("\n");
+        }
+        Files.write(f.toPath(), sb.toString().getBytes(StandardCharsets.UTF_8));
     }
 }
