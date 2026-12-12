@@ -141,12 +141,12 @@ class BlenderViewport extends JPanel {
             g.drawLine((int) b1[0], (int) b1[1], (int) b2[0], (int) b2[1]);
         }
 
-        g.setColor(new Color(175, 65, 65));
+        g.setColor(new Color(185, 65, 65));
         double[] x1 = project(new Vec3(-100, 0, 0)), x2 = project(new Vec3(100, 0, 0));
         g.drawLine((int) x1[0], (int) x1[1], (int) x2[0], (int) x2[1]);
-        g.setColor(new Color(75, 165, 75));
-        double[] z1 = project(new Vec3(0, 0, -100)), z2 = project(new Vec3(0, 0, 100));
-        g.drawLine((int) z1[0], (int) z1[1], (int) z2[0], (int) z2[1]);
+        g.setColor(new Color(75, 175, 75));
+        double[] y1 = project(new Vec3(0, 0, -100)), y2 = project(new Vec3(0, 0, 100));
+        g.drawLine((int) y1[0], (int) y1[1], (int) y2[0], (int) y2[1]);
 
         List<PolyDraw> polys = new ArrayList<>();
         Vec3 light = new Vec3(0.45, 0.85, 0.4).normalize();
@@ -160,28 +160,44 @@ class BlenderViewport extends JPanel {
                 if (f.v.length < 3) continue;
                 Vec3 v0 = wv.get(f.v[0]), v1 = wv.get(f.v[1]), v2 = wv.get(f.v[2]);
                 Vec3 norm = v1.sub(v0).cross(v2.sub(v0)).normalize();
-                double shade = Math.max(0.45, Math.min(1.0, 0.55 + 0.45 * Math.max(0, norm.dot(light))));
+
+                // Отсечение невидимых задних граней (Backface Culling)
+                double[] pn0 = project(v0), pn1 = project(v0.add(norm));
+                if (!wireframe && o.color.getAlpha() == 255 && (pn1[2] - pn0[2]) < -0.02) {
+                    continue;
+                }
+
+                double diff = Math.max(0, norm.dot(light));
+                double shade = o.smoothShading
+                    ? Math.max(0.35, Math.min(1.0, 0.40 + 0.60 * Math.pow(diff, 0.7)))
+                    : Math.max(0.45, Math.min(1.0, 0.55 + 0.45 * diff));
 
                 Color base = o.color;
                 if (editMode && o == activeObj && selectType == 2 && fi == selectedFace) {
                     base = new Color(255, 155, 50);
                 }
+
+                int alpha = wireframe ? 35 : base.getAlpha();
                 Color c = new Color(
-                    (int)(base.getRed() * shade),
-                    (int)(base.getGreen() * shade),
-                    (int)(base.getBlue() * shade),
-                    wireframe ? 35 : 255
+                    Math.min(255, (int)(base.getRed() * shade)),
+                    Math.min(255, (int)(base.getGreen() * shade)),
+                    Math.min(255, (int)(base.getBlue() * shade)),
+                    alpha
                 );
 
                 Path2D path = new Path2D.Double();
-                double avgD = 0;
+                double maxD = -1e9, avgD = 0;
                 for (int i = 0; i < f.v.length; i++) {
                     double[] pr = project(wv.get(f.v[i]));
                     if (i == 0) path.moveTo(pr[0], pr[1]); else path.lineTo(pr[0], pr[1]);
                     avgD += pr[2];
+                    if (pr[2] > maxD) maxD = pr[2];
                 }
                 path.closePath();
-                polys.add(new PolyDraw(avgD / f.v.length, path, c, o, fi));
+
+                // Комбинированная глубина (70% средняя + 30% ближайшая точка), чтобы накладные детали не проваливались
+                double sortDepth = (avgD / f.v.length) * 0.7 + maxD * 0.3;
+                polys.add(new PolyDraw(sortDepth, path, c, o, fi));
             }
         }
 
@@ -199,7 +215,6 @@ class BlenderViewport extends JPanel {
             g.draw(pd.path);
         }
 
-        // Подсветка выбранного ребра (Edge Select)
         if (editMode && activeObj != null && selectType == 1 && edgeV1 >= 0 && edgeV2 >= 0) {
             double[] p1 = project(activeObj.toWorld(activeObj.verts.get(edgeV1)));
             double[] p2 = project(activeObj.toWorld(activeObj.verts.get(edgeV2)));
@@ -209,7 +224,6 @@ class BlenderViewport extends JPanel {
             g.setStroke(new BasicStroke(1f));
         }
 
-        // Отрисовка вершин (Vertices)
         if (editMode && activeObj != null) {
             for (int i = 0; i < activeObj.verts.size(); i++) {
                 double[] pr = project(activeObj.toWorld(activeObj.verts.get(i)));
@@ -230,10 +244,10 @@ class BlenderViewport extends JPanel {
 
         int gx = getWidth() - 55, gy = 55;
         double yaw = Math.toRadians(camYaw), pitch = Math.toRadians(camPitch);
-        Vec3[] axes = { new Vec3(26, 0, 0), new Vec3(0, 26, 0), new Vec3(0, 0, 26) };
-        Color[] cols = { new Color(225, 70, 70), new Color(75, 140, 235), new Color(85, 195, 75) };
-        String[] names = { "X", "Z", "Y" };
-        g.setStroke(new BasicStroke(2f));
+        Vec3[] axes = { new Vec3(26, 0, 0), new Vec3(0, 0, 26), new Vec3(0, 26, 0) };
+        Color[] cols = { new Color(225, 70, 70), new Color(85, 195, 75), new Color(75, 140, 235) };
+        String[] names = { "X", "Y", "Z" };
+        g.setStroke(new BasicStroke(2.2f));
         for (int i = 0; i < 3; i++) {
             double x1a = axes[i].x * Math.cos(yaw) - axes[i].z * Math.sin(yaw);
             double z1a = axes[i].x * Math.sin(yaw) + axes[i].z * Math.cos(yaw);
@@ -241,7 +255,8 @@ class BlenderViewport extends JPanel {
             int ex = gx + (int) x1a, ey = gy - (int) y2a;
             g.setColor(cols[i]);
             g.drawLine(gx, gy, ex, ey);
-            g.drawString(names[i], ex + 3, ey);
+            g.setFont(new Font("Tahoma", Font.BOLD, 11));
+            g.drawString(names[i], ex + 4, ey + 4);
         }
     }
 }
