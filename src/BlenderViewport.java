@@ -3,6 +3,8 @@ import java.awt.*;
 import java.awt.event.*;
 import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
+import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
 import java.util.*;
 import java.util.List;
 
@@ -10,8 +12,8 @@ class BlenderViewport extends JPanel {
     final List<MeshObject> objects;
     MeshObject activeObj = null;
 
-    boolean editMode = false; // false = Object Mode, true = Edit Mode
-    int selectType = 0;       // 0 = Vertex, 1 = Edge, 2 = Face
+    boolean editMode = false;
+    int selectType = 0;
     boolean wireframe = false;
 
     int selectedVert = -1;
@@ -22,14 +24,16 @@ class BlenderViewport extends JPanel {
     private Point lastMouse, pressMouse;
     private final Runnable onSelectionChanged;
 
+    private BufferedImage frameBuf;
+    private float[] zBuf;
+
     class PolyDraw {
         double depth;
         Path2D path;
-        Color fill;
         MeshObject owner;
         int faceIndex;
-        PolyDraw(double d, Path2D p, Color c, MeshObject o, int fi) {
-            depth = d; path = p; fill = c; owner = o; faceIndex = fi;
+        PolyDraw(double d, Path2D p, MeshObject o, int fi) {
+            depth = d; path = p; owner = o; faceIndex = fi;
         }
     }
     private List<PolyDraw> lastPolys = new ArrayList<>();
@@ -123,37 +127,107 @@ class BlenderViewport extends JPanel {
         return new double[]{getWidth() / 2.0 + x1 * camZoom, getHeight() / 2.0 - y2 * camZoom, z2};
     }
 
+    private void drawTriangleZ(int[] pixels, int w, int h, double[] a, double[] b, double[] c, int rgb, int alpha) {
+        int minX = Math.max(0, (int) Math.floor(Math.min(a[0], Math.min(b[0], c[0]))));
+        int maxX = Math.min(w - 1, (int) Math.ceil(Math.max(a[0], Math.max(b[0], c[0]))));
+        int minY = Math.max(0, (int) Math.floor(Math.min(a[1], Math.min(b[1], c[1]))));
+        int maxY = Math.min(h - 1, (int) Math.ceil(Math.max(a[1], Math.max(b[1], c[1]))));
+
+        double area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if (Math.abs(area) < 1e-4) return;
+        double invArea = 1.0 / area;
+
+        for (int y = minY; y <= maxY; y++) {
+            double py = y + 0.5;
+            int rowOff = y * w;
+            for (int x = minX; x <= maxX; x++) {
+                double px = x + 0.5;
+                double w0 = ((b[0] - px) * (c[1] - py) - (b[1] - py) * (c[0] - px)) * invArea;
+                double w1 = ((c[0] - px) * (a[1] - py) - (c[1] - py) * (a[0] - px)) * invArea;
+                double w2 = 1.0 - w0 - w1;
+                if (w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4) {
+                    float z = (float) (w0 * a[2] + w1 * b[2] + w2 * c[2]);
+                    int idx = rowOff + x;
+                    if (z > zBuf[idx]) {
+                        if (alpha >= 250) {
+                            zBuf[idx] = z;
+                            pixels[idx] = rgb;
+                        } else {
+                            int bg = pixels[idx];
+                            int r = (((rgb >> 16) & 255) * alpha + ((bg >> 16) & 255) * (255 - alpha)) >> 8;
+                            int gr = (((rgb >> 8) & 255) * alpha + ((bg >> 8) & 255) * (255 - alpha)) >> 8;
+                            int bl = ((rgb & 255) * alpha + (bg & 255) * (255 - alpha)) >> 8;
+                            pixels[idx] = (0xFF << 24) | (r << 16) | (gr << 8) | bl;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private void drawLineZ(int[] pixels, int w, int h, double[] p0, double[] p1, int rgb) {
+        int steps = (int) Math.max(Math.abs(p1[0] - p0[0]), Math.abs(p1[1] - p0[1]));
+        if (steps <= 0) return;
+        for (int i = 0; i <= steps; i++) {
+            double t = (double) i / steps;
+            int x = (int) Math.round(p0[0] + (p1[0] - p0[0]) * t);
+            int y = (int) Math.round(p0[1] + (p1[1] - p0[1]) * t);
+            if (x < 0 || x >= w || y < 0 || y >= h) continue;
+            float z = (float) (p0[2] + (p1[2] - p0[2]) * t) + 0.15f;
+            int idx = y * w + x;
+            if (z >= zBuf[idx]) {
+                zBuf[idx] = z;
+                pixels[idx] = rgb;
+            }
+        }
+    }
     @Override
     protected void paintComponent(Graphics g0) {
         super.paintComponent(g0);
-        Graphics2D g = (Graphics2D) g0;
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        int w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0) return;
 
-        g.setColor(new Color(56, 56, 56));
-        g.fillRect(0, 0, getWidth(), getHeight());
+        if (frameBuf == null || frameBuf.getWidth() != w || frameBuf.getHeight() != h) {
+            frameBuf = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+            zBuf = new float[w * h];
+        }
+        int[] pixels = ((DataBufferInt) frameBuf.getRaster().getDataBuffer()).getData();
+        Arrays.fill(pixels, 0xFF383838);
+        Arrays.fill(zBuf, -1e9f);
+
+        Graphics2D gBuf = frameBuf.createGraphics();
+        gBuf.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
         for (int i = -100; i <= 100; i += 10) {
             if (i == 0) continue;
-            g.setColor(i % 50 == 0 ? new Color(82, 82, 82) : new Color(68, 68, 68));
+            gBuf.setColor(i % 50 == 0 ? new Color(82, 82, 82) : new Color(68, 68, 68));
             double[] a1 = project(new Vec3(i, 0, -100)), a2 = project(new Vec3(i, 0, 100));
-            g.drawLine((int) a1[0], (int) a1[1], (int) a2[0], (int) a2[1]);
+            gBuf.drawLine((int) a1[0], (int) a1[1], (int) a2[0], (int) a2[1]);
             double[] b1 = project(new Vec3(-100, 0, i)), b2 = project(new Vec3(100, 0, i));
-            g.drawLine((int) b1[0], (int) b1[1], (int) b2[0], (int) b2[1]);
+            gBuf.drawLine((int) b1[0], (int) b1[1], (int) b2[0], (int) b2[1]);
         }
 
-        g.setColor(new Color(185, 65, 65));
+        gBuf.setColor(new Color(185, 65, 65));
         double[] x1 = project(new Vec3(-100, 0, 0)), x2 = project(new Vec3(100, 0, 0));
-        g.drawLine((int) x1[0], (int) x1[1], (int) x2[0], (int) x2[1]);
-        g.setColor(new Color(75, 175, 75));
+        gBuf.drawLine((int) x1[0], (int) x1[1], (int) x2[0], (int) x2[1]);
+        gBuf.setColor(new Color(75, 175, 75));
         double[] y1 = project(new Vec3(0, 0, -100)), y2 = project(new Vec3(0, 0, 100));
-        g.drawLine((int) y1[0], (int) y1[1], (int) y2[0], (int) y2[1]);
+        gBuf.drawLine((int) y1[0], (int) y1[1], (int) y2[0], (int) y2[1]);
+        gBuf.dispose();
 
         List<PolyDraw> polys = new ArrayList<>();
         Vec3 light = new Vec3(0.45, 0.85, 0.4).normalize();
 
         for (MeshObject o : objects) {
+            List<double[]> projVerts = new ArrayList<>();
             List<Vec3> wv = new ArrayList<>();
-            for (Vec3 v : o.verts) wv.add(o.toWorld(v));
+            for (Vec3 v : o.verts) {
+                Vec3 world = o.toWorld(v);
+                wv.add(world);
+                projVerts.add(project(world));
+            }
+
+            int edgeRgb = (o == activeObj) ? (editMode ? 0xFFFF9123 : 0xFFEB821E) : 0xFF1E1E1E;
 
             for (int fi = 0; fi < o.faces.size(); fi++) {
                 PolyFace f = o.faces.get(fi);
@@ -172,39 +246,36 @@ class BlenderViewport extends JPanel {
                 }
 
                 int alpha = wireframe ? 35 : base.getAlpha();
-                Color c = new Color(
-                    Math.min(255, (int)(base.getRed() * shade)),
-                    Math.min(255, (int)(base.getGreen() * shade)),
-                    Math.min(255, (int)(base.getBlue() * shade)),
-                    alpha
-                );
+                int r = Math.min(255, (int) (base.getRed() * shade));
+                int gr = Math.min(255, (int) (base.getGreen() * shade));
+                int bl = Math.min(255, (int) (base.getBlue() * shade));
+                int fillRgb = (0xFF << 24) | (r << 16) | (gr << 8) | bl;
 
                 Path2D path = new Path2D.Double();
-                double maxD = -1e9;
+                double avgD = 0;
                 for (int i = 0; i < f.v.length; i++) {
-                    double[] pr = project(wv.get(f.v[i]));
+                    double[] pr = projVerts.get(f.v[i]);
                     if (i == 0) path.moveTo(pr[0], pr[1]); else path.lineTo(pr[0], pr[1]);
-                    if (pr[2] > maxD) maxD = pr[2];
+                    avgD += pr[2];
                 }
                 path.closePath();
+                polys.add(new PolyDraw(avgD / f.v.length, path, o, fi));
 
-                polys.add(new PolyDraw(maxD, path, c, o, fi));
+                for (int i = 1; i < f.v.length - 1; i++) {
+                    drawTriangleZ(pixels, w, h, projVerts.get(f.v[0]), projVerts.get(f.v[i]), projVerts.get(f.v[i + 1]), fillRgb, alpha);
+                }
+                for (int i = 0; i < f.v.length; i++) {
+                    drawLineZ(pixels, w, h, projVerts.get(f.v[i]), projVerts.get(f.v[(i + 1) % f.v.length]), edgeRgb);
+                }
             }
         }
 
         polys.sort(Comparator.comparingDouble(p -> p.depth));
         lastPolys = polys;
 
-        for (PolyDraw pd : polys) {
-            g.setColor(pd.fill);
-            g.fill(pd.path);
-            if (pd.owner == activeObj) {
-                g.setColor(editMode ? new Color(255, 145, 35) : new Color(235, 130, 30));
-            } else {
-                g.setColor(new Color(30, 30, 30));
-            }
-            g.draw(pd.path);
-        }
+        Graphics2D g = (Graphics2D) g0;
+        g.drawImage(frameBuf, 0, 0, null);
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
         if (editMode && activeObj != null && selectType == 1 && edgeV1 >= 0 && edgeV2 >= 0) {
             double[] p1 = project(activeObj.toWorld(activeObj.verts.get(edgeV1)));
@@ -220,8 +291,8 @@ class BlenderViewport extends JPanel {
                 double[] pr = project(activeObj.toWorld(activeObj.verts.get(i)));
                 boolean isSel = (selectType == 0 && i == selectedVert) || (selectType == 1 && (i == edgeV1 || i == edgeV2));
                 g.setColor(isSel ? Color.WHITE : new Color(255, 140, 20));
-                int r = isSel ? 5 : 3;
-                g.fillRect((int) pr[0] - r, (int) pr[1] - r, r * 2, r * 2);
+                int rad = isSel ? 5 : 3;
+                g.fillRect((int) pr[0] - rad, (int) pr[1] - rad, rad * 2, rad * 2);
             }
         }
 
