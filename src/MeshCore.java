@@ -22,7 +22,7 @@ class PolyFace {
 
 class MeshObject {
     String name;
-    String baseType;
+    String type;
     Vec3 pos = new Vec3(0, 0, 0);
     Vec3 rot = new Vec3(0, 0, 0);
     Vec3 scale = new Vec3(1, 1, 1);
@@ -34,7 +34,7 @@ class MeshObject {
 
     MeshObject(String name, String type) {
         this.name = name;
-        this.baseType = type;
+        this.type = type;
         buildPrimitive(type);
     }
 
@@ -203,7 +203,6 @@ class MeshObject {
         faces.addAll(nextFaces);
     }
 
-    // Разрезание 3D-фигуры плоскостью (Knife / Bisect Cut)
     void bisectHalf(boolean horizontal) {
         List<PolyFace> nextFaces = new ArrayList<>();
         Map<String, Integer> midCache = new HashMap<>();
@@ -260,7 +259,7 @@ class MeshObject {
     }
 
     MeshObject createMirrorCopy() {
-        MeshObject m = new MeshObject(this.name + "_Mirror", this.baseType);
+        MeshObject m = new MeshObject(this.name + "_Mirror", this.type);
         m.pos = new Vec3(-this.pos.x + 28, this.pos.y, this.pos.z);
         m.rot = new Vec3(this.rot.x, -this.rot.y, this.rot.z);
         m.scale = new Vec3(this.scale.x, this.scale.y, this.scale.z);
@@ -274,5 +273,70 @@ class MeshObject {
             m.faces.add(new PolyFace(rev));
         }
         return m;
+    }
+}
+
+class MeshExporter {
+    static void exportObj(java.io.File f, List<MeshObject> objects) throws Exception {
+        StringBuilder sb = new StringBuilder("# CosmoMesh 3D OBJ Export\n");
+        int vOffset = 1;
+        for (MeshObject o : objects) {
+            sb.append("o ").append(o.name).append("\n");
+            for (Vec3 v : o.verts) {
+                Vec3 w = o.toWorld(v);
+                sb.append(String.format(Locale.US, "v %.4f %.4f %.4f\n", w.x, w.y, w.z));
+            }
+            for (PolyFace pf : o.faces) {
+                sb.append("f");
+                for (int idx : pf.v) sb.append(" ").append(idx + vOffset);
+                sb.append("\n");
+            }
+            vOffset += o.verts.size();
+        }
+        java.nio.file.Files.write(f.toPath(), sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    static void exportStl(java.io.File f, List<MeshObject> objects) throws Exception {
+        StringBuilder sb = new StringBuilder("solid CosmoMesh3D\n");
+        for (MeshObject o : objects) {
+            List<Vec3> wv = new ArrayList<>();
+            for (Vec3 v : o.verts) wv.add(o.toWorld(v));
+            for (PolyFace pf : o.faces) {
+                for (int i = 1; i < pf.v.length - 1; i++) {
+                    Vec3 a = wv.get(pf.v[0]), b = wv.get(pf.v[i]), c = wv.get(pf.v[i + 1]);
+                    Vec3 n = b.sub(a).cross(c.sub(a)).normalize();
+                    sb.append(String.format(Locale.US, "  facet normal %.4f %.4f %.4f\n    outer loop\n", n.x, n.y, n.z));
+                    sb.append(String.format(Locale.US, "      vertex %.4f %.4f %.4f\n", a.x, a.y, a.z));
+                    sb.append(String.format(Locale.US, "      vertex %.4f %.4f %.4f\n", b.x, b.y, b.z));
+                    sb.append(String.format(Locale.US, "      vertex %.4f %.4f %.4f\n    endloop\n  endfacet\n", c.x, c.y, c.z));
+                }
+            }
+        }
+        sb.append("endsolid CosmoMesh3D\n");
+        java.nio.file.Files.write(f.toPath(), sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    static void exportPly(java.io.File f, List<MeshObject> objects) throws Exception {
+        List<Vec3> allV = new ArrayList<>();
+        List<int[]> allF = new ArrayList<>();
+        for (MeshObject o : objects) {
+            int off = allV.size();
+            for (Vec3 v : o.verts) allV.add(o.toWorld(v));
+            for (PolyFace pf : o.faces) {
+                int[] shifted = new int[pf.v.length];
+                for (int i = 0; i < pf.v.length; i++) shifted[i] = pf.v[i] + off;
+                allF.add(shifted);
+            }
+        }
+        StringBuilder sb = new StringBuilder("ply\nformat ascii 1.0\n");
+        sb.append("element vertex ").append(allV.size()).append("\nproperty float x\nproperty float y\nproperty float z\n");
+        sb.append("element face ").append(allF.size()).append("\nproperty list uchar int vertex_indices\nend_header\n");
+        for (Vec3 v : allV) sb.append(String.format(Locale.US, "%.4f %.4f %.4f\n", v.x, v.y, v.z));
+        for (int[] pf : allF) {
+            sb.append(pf.length);
+            for (int idx : pf) sb.append(" ").append(idx);
+            sb.append("\n");
+        }
+        java.nio.file.Files.write(f.toPath(), sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 }
