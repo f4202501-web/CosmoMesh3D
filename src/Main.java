@@ -35,7 +35,7 @@ class CosmoMeshFrame extends JFrame {
     private final Color BL_TEXT = new Color(225, 225, 225);
 
     CosmoMeshFrame() {
-        setTitle("CosmoMesh 3D v2.2 — Полигональное моделирование [Scene.cmesh]");
+        setTitle("CosmoMesh 3D v2.3 — Полигональное моделирование [Scene.cmesh]");
         setIconImage(createBlenderLogo());
         Dimension scr = Toolkit.getDefaultToolkit().getScreenSize();
         setSize(Math.min(1240, scr.width - 20), Math.min(760, scr.height - 40));
@@ -88,6 +88,7 @@ class CosmoMeshFrame extends JFrame {
                 if (code == KeyEvent.VK_3) { cbSelectType.setSelectedIndex(2); return true; }
                 if (code == KeyEvent.VK_E) { extrudeSelectedFace(); return true; }
                 if (code == KeyEvent.VK_I) { insetSelectedFace(); return true; }
+                if (code == KeyEvent.VK_K) { knifeCutMesh(); return true; }
             }
             if (code == KeyEvent.VK_NUMPAD1 || code == KeyEvent.VK_F1) { viewport.camYaw = 0; viewport.camPitch = 0; viewport.repaint(); return true; }
             if (code == KeyEvent.VK_NUMPAD3 || code == KeyEvent.VK_F2) { viewport.camYaw = 90; viewport.camPitch = 0; viewport.repaint(); return true; }
@@ -138,6 +139,7 @@ class CosmoMeshFrame extends JFrame {
         JMenu mMesh = darkMenu("Mesh & Modifiers");
         mMesh.add(darkItem("Extrude Face [E] (Выдавить)", this::extrudeSelectedFace));
         mMesh.add(darkItem("Inset Face [I] (Сузить)", this::insetSelectedFace));
+        mMesh.add(darkItem("Knife / Bisect [K] (Разрезать фигуру)", this::knifeCutMesh));
         mMesh.add(darkItem("Subdivide (Разбить полигоны)", this::subdivideMesh));
         mMesh.add(darkItem("Mirror Modifier (Зеркало)", this::mirrorActiveObject));
         mMesh.addSeparator();
@@ -188,6 +190,7 @@ class CosmoMeshFrame extends JFrame {
         editToolsPanel.add(cbSelectType);
         editToolsPanel.add(blenderBtn("Extrude [E]", true, this::extrudeSelectedFace));
         editToolsPanel.add(blenderBtn("Inset [I]", false, this::insetSelectedFace));
+        editToolsPanel.add(blenderBtn("Knife [K]", false, this::knifeCutMesh));
         editToolsPanel.add(blenderBtn("Subdivide", false, this::subdivideMesh));
 
         modeBar.add(cbMode);
@@ -222,6 +225,12 @@ class CosmoMeshFrame extends JFrame {
         btnMir.setMaximumSize(new Dimension(107, 25));
         btnMir.setAlignmentX(Component.CENTER_ALIGNMENT);
         left.add(btnMir);
+        left.add(Box.createVerticalStrut(3));
+
+        JButton btnKnifeLeft = blenderBtn("Разрез (Knife)", false, this::knifeCutMesh);
+        btnKnifeLeft.setMaximumSize(new Dimension(107, 25));
+        btnKnifeLeft.setAlignmentX(Component.CENTER_ALIGNMENT);
+        left.add(btnKnifeLeft);
 
         left.add(Box.createVerticalStrut(8));
         left.add(sectionLbl("  Camera View"));
@@ -324,7 +333,7 @@ class CosmoMeshFrame extends JFrame {
         JPanel sb = new JPanel(new BorderLayout());
         sb.setBackground(BL_DARK);
         sb.setBorder(new MatteBorder(1, 0, 0, 0, BL_BORDER));
-        statusLabel = new JLabel("  Бинды: Tab — Edit/Object | 1/2/3 — Верш/Рёбра/Грани | E — Extrude | I — Inset | Z — Сетка | F1-F4 — Виды | Ctrl+S — Сохранить");
+        statusLabel = new JLabel("  Бинды: Tab — Edit/Object | 1/2/3 — Верш/Рёбра/Грани | E — Extrude | I — Inset | K — Разрез (Knife) | Z — Сетка | Ctrl+S — Сохранить");
         statusLabel.setForeground(new Color(180, 180, 180));
         statusLabel.setFont(new Font("Tahoma", Font.PLAIN, 11));
         statusLabel.setPreferredSize(new Dimension(0, 22));
@@ -409,7 +418,7 @@ class CosmoMeshFrame extends JFrame {
         if (viewport.editMode && viewport.selectType == 0 && viewport.selectedVert >= 0 && viewport.selectedVert < o.verts.size()) {
             Vec3 v = o.verts.get(viewport.selectedVert);
             spX.setValue(roundVal(v.x)); spY.setValue(roundVal(v.y)); spZ.setValue(roundVal(v.z));
-            statusLabel.setText("  Edit Mode: Вершина #" + viewport.selectedVert + " | [Tab] — выход | [1/2/3] — режим выделения");
+            statusLabel.setText("  Edit Mode: Вершина #" + viewport.selectedVert + " | [Tab] — выход | [K] — Разрез (Knife)");
         } else if (viewport.editMode && viewport.selectType == 1 && viewport.edgeV1 >= 0 && viewport.edgeV2 >= 0) {
             Vec3 mid = o.verts.get(viewport.edgeV1).add(o.verts.get(viewport.edgeV2)).mul(0.5);
             spX.setValue(roundVal(mid.x)); spY.setValue(roundVal(mid.y)); spZ.setValue(roundVal(mid.z));
@@ -420,7 +429,7 @@ class CosmoMeshFrame extends JFrame {
             spScaleX.setValue(roundVal(o.scale.x)); spScaleY.setValue(roundVal(o.scale.y)); spScaleZ.setValue(roundVal(o.scale.z));
             if (viewport.editMode && viewport.selectType == 2) {
                 statusLabel.setText(viewport.selectedFace >= 0
-                    ? "  Edit Mode: Полигон #" + viewport.selectedFace + " — нажмите [E] (Extrude) или [I] (Inset)!"
+                    ? "  Edit Mode: Полигон #" + viewport.selectedFace + " — нажмите [E] (Extrude), [I] (Inset) или [K] (Knife)!"
                     : "  Edit Mode [Face Select]: Кликните по грани модели");
             } else {
                 statusLabel.setText("  Object Mode: " + o.name + " | [Tab] — Edit Mode | [Z] — Сетка | [F1-F4] — Виды");
@@ -478,6 +487,17 @@ class CosmoMeshFrame extends JFrame {
         }
         viewport.activeObj.scaleFace(viewport.selectedFace, 0.7);
         viewport.repaint();
+    }
+
+    private void knifeCutMesh() {
+        if (viewport.activeObj == null) return;
+        String[] opts = {"Вертикальный разрез (по оси X)", "Горизонтальный разрез (по оси Y)"};
+        int res = JOptionPane.showOptionDialog(this, "Выберите плоскость разрезания фигуры (Knife / Loop Cut):",
+            "Разрез сетки (Knife)", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, opts, opts[0]);
+        if (res < 0) return;
+        viewport.activeObj.bisectHalf(res == 1);
+        viewport.selectedVert = -1; viewport.edgeV1 = -1; viewport.edgeV2 = -1; viewport.selectedFace = -1;
+        refreshOutliner(); syncUIFromSelection(); viewport.repaint();
     }
 
     private void subdivideMesh() {
