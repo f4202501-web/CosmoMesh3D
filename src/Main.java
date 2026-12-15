@@ -35,7 +35,7 @@ class CosmoMeshFrame extends JFrame {
     private final Color BL_TEXT = new Color(225, 225, 225);
 
     CosmoMeshFrame() {
-        setTitle("CosmoMesh 3D v2.4 — Моделирование и Развёртка (Pepakura) [Scene.cmesh]");
+        setTitle("CosmoMesh 3D v2.5 — Моделирование и Связная Развёртка (Pepakura) [Scene.cmesh]");
         setIconImage(createBlenderLogo());
         Dimension scr = Toolkit.getDefaultToolkit().getScreenSize();
         setSize(Math.min(1240, scr.width - 20), Math.min(760, scr.height - 40));
@@ -72,8 +72,8 @@ class CosmoMeshFrame extends JFrame {
                 exportFile(true);
                 return true;
             }
-            if (code == KeyEvent.VK_P && viewport.activeObj != null) {
-                new PepakuraUnfoldDialog(this, viewport.activeObj).setVisible(true);
+            if (code == KeyEvent.VK_P && !objects.isEmpty()) {
+                new PepakuraUnfoldDialog(this, objects).setVisible(true);
                 return true;
             }
             if (code == KeyEvent.VK_Z) {
@@ -131,8 +131,8 @@ class CosmoMeshFrame extends JFrame {
             viewport.activeObj = objects.isEmpty() ? null : objects.get(0);
             refreshOutliner(); syncUIFromSelection(); viewport.repaint();
         })));
-        mFile.add(darkItem("Развёртка на плоскость А4 (Pepakura) [P]...", () -> {
-            if (viewport.activeObj != null) new PepakuraUnfoldDialog(this, viewport.activeObj).setVisible(true);
+        mFile.add(darkItem("Развёртка всей модели на А4 (Pepakura) [P]...", () -> {
+            if (!objects.isEmpty()) new PepakuraUnfoldDialog(this, objects).setVisible(true);
         }));
         mFile.add(darkItem("Save / Export [Ctrl+S]...", () -> exportFile(true)));
         mFile.addSeparator();
@@ -207,7 +207,7 @@ class CosmoMeshFrame extends JFrame {
         modeBar.add(new JSeparator(SwingConstants.VERTICAL));
         modeBar.add(btnWire);
         modeBar.add(blenderBtn("Развёртка [P]", true, () -> {
-            if (viewport.activeObj != null) new PepakuraUnfoldDialog(this, viewport.activeObj).setVisible(true);
+            if (!objects.isEmpty()) new PepakuraUnfoldDialog(this, objects).setVisible(true);
         }));
         modeBar.add(blenderBtn("Save / Export...", false, () -> exportFile(true)));
 
@@ -251,7 +251,7 @@ class CosmoMeshFrame extends JFrame {
         left.add(Box.createVerticalStrut(3));
 
         JButton btnUnfold = blenderBtn("Развёртка (А4)", true, () -> {
-            if (viewport.activeObj != null) new PepakuraUnfoldDialog(this, viewport.activeObj).setVisible(true);
+            if (!objects.isEmpty()) new PepakuraUnfoldDialog(this, objects).setVisible(true);
         });
         btnUnfold.setMaximumSize(new Dimension(110, 25));
         btnUnfold.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -358,7 +358,7 @@ class CosmoMeshFrame extends JFrame {
         JPanel sb = new JPanel(new BorderLayout());
         sb.setBackground(BL_DARK);
         sb.setBorder(new MatteBorder(1, 0, 0, 0, BL_BORDER));
-        statusLabel = new JLabel("  Бинды: Tab — Edit Mode | E — Extrude | I — Inset | K — Разрез | P — Развёртка (Pepakura А4) | Z — Сетка | Ctrl+S — Сохранить");
+        statusLabel = new JLabel("  Бинды: Tab — Edit Mode | E — Extrude | I — Inset | K — Разрез | P — Связная развёртка А4 | Z — Сетка | Ctrl+S — Сохранить");
         statusLabel.setForeground(new Color(180, 180, 180));
         statusLabel.setFont(new Font("Tahoma", Font.PLAIN, 11));
         statusLabel.setPreferredSize(new Dimension(0, 22));
