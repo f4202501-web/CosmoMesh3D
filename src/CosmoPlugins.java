@@ -1,4 +1,5 @@
 import javax.swing.*;
+import javax.swing.border.EmptyBorder;
 import java.awt.*;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -7,9 +8,9 @@ import java.util.*;
 import java.util.List;
 
 class CosmoPlugins {
-    static void saveScene(Frame parent, List<MeshObject> objects) {
-        FileDialog fd = new FileDialog(parent, "Save Scene (.cmesh)", FileDialog.SAVE);
-        fd.setFile("Scene_1.cmesh");
+    static void saveScene(Component parent, List<MeshObject> objects) {
+        FileDialog fd = new FileDialog((Frame) SwingUtilities.getWindowAncestor(parent), "Сохранить сцену (.CMESH)", FileDialog.SAVE);
+        fd.setFile("Scene.cmesh");
         fd.setVisible(true);
         if (fd.getFile() == null) return;
         File f = new File(fd.getDirectory(), fd.getFile());
@@ -18,12 +19,10 @@ class CosmoPlugins {
         try {
             List<String> lines = new ArrayList<>();
             for (MeshObject o : objects) {
-                lines.add(String.format(Locale.US, "OBJ|%s|%s|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%d",
+                lines.add(String.format(Locale.US, "OBJ|%s|%s|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%d|%b",
                     o.name, o.type, o.pos.x, o.pos.y, o.pos.z, o.rot.x, o.rot.y, o.rot.z,
-                    o.scale.x, o.scale.y, o.scale.z, o.color.getRGB()));
-                for (Vec3 v : o.verts) {
-                    lines.add(String.format(Locale.US, "V|%.4f|%.4f|%.4f", v.x, v.y, v.z));
-                }
+                    o.scale.x, o.scale.y, o.scale.z, o.color.getRGB(), o.smoothShading));
+                for (Vec3 v : o.verts) lines.add(String.format(Locale.US, "V|%.4f|%.4f|%.4f", v.x, v.y, v.z));
                 for (PolyFace pf : o.faces) {
                     StringBuilder sb = new StringBuilder("F");
                     for (int idx : pf.v) sb.append("|").append(idx);
@@ -37,26 +36,26 @@ class CosmoPlugins {
         }
     }
 
-    static void loadScene(Frame parent, List<MeshObject> objects, Runnable onDone) {
-        FileDialog fd = new FileDialog(parent, "Open Scene (.cmesh)", FileDialog.LOAD);
-        fd.setFile("*.cmesh");
+    static void loadScene(Component parent, List<MeshObject> objects, Runnable onReload) {
+        FileDialog fd = new FileDialog((Frame) SwingUtilities.getWindowAncestor(parent), "Открыть сцену (.CMESH)", FileDialog.LOAD);
         fd.setVisible(true);
         if (fd.getFile() == null) return;
         File f = new File(fd.getDirectory(), fd.getFile());
 
         try {
+            List<String> lines = Files.readAllLines(f.toPath(), StandardCharsets.UTF_8);
             objects.clear();
             MeshObject cur = null;
-            for (String line : Files.readAllLines(f.toPath(), StandardCharsets.UTF_8)) {
+            for (String line : lines) {
                 String[] p = line.split("\\|");
-                if (p[0].equals("OBJ") && p.length >= 13) {
+                if (p[0].equals("OBJ") && p.length >= 14) {
                     cur = new MeshObject(p[1], p[2]);
-                    cur.verts.clear();
-                    cur.faces.clear();
+                    cur.verts.clear(); cur.faces.clear();
                     cur.pos = new Vec3(Double.parseDouble(p[3]), Double.parseDouble(p[4]), Double.parseDouble(p[5]));
                     cur.rot = new Vec3(Double.parseDouble(p[6]), Double.parseDouble(p[7]), Double.parseDouble(p[8]));
                     cur.scale = new Vec3(Double.parseDouble(p[9]), Double.parseDouble(p[10]), Double.parseDouble(p[11]));
-                    cur.color = new Color(Integer.parseInt(p[12]));
+                    cur.color = new Color(Integer.parseInt(p[12]), true);
+                    cur.smoothShading = Boolean.parseBoolean(p[13]);
                     objects.add(cur);
                 } else if (p[0].equals("V") && cur != null && p.length >= 4) {
                     cur.verts.add(new Vec3(Double.parseDouble(p[1]), Double.parseDouble(p[2]), Double.parseDouble(p[3])));
@@ -66,103 +65,241 @@ class CosmoPlugins {
                     cur.faces.add(new PolyFace(idx));
                 }
             }
-            onDone.run();
+            onReload.run();
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(parent, "Ошибка загрузки: " + ex.getMessage());
         }
     }
-    static void openScriptingDialog(Frame parent, List<MeshObject> objects, Runnable onSceneUpdated) {
-        JDialog dlg = new JDialog(parent, "CosmoMesh Scripting & Plugins", true);
-        dlg.setSize(600, 440);
+
+    static void openScriptingDialog(JFrame parent, List<MeshObject> objects, Runnable onChanged) {
+        JDialog dlg = new JDialog(parent, "Scripting & Plugins — Генератор 3D-сцен", true);
+        dlg.setSize(640, 440);
         dlg.setLocationRelativeTo(parent);
         dlg.setLayout(new BorderLayout(8, 8));
-        dlg.getContentPane().setBackground(new Color(40, 40, 40));
 
-        JTextArea editor = new JTextArea();
-        editor.setBackground(new Color(28, 28, 28));
-        editor.setForeground(new Color(140, 225, 145));
-        editor.setCaretColor(Color.WHITE);
-        editor.setFont(new Font("Consolas", Font.PLAIN, 13));
-        editor.setText(
-            "# Скрипт построения модели\n" +
-            "# Команды: clear, add <Cube|Cylinder|Cone|UV Sphere|Torus>, move <x> <y> <z>, scale <x> <y> <z>, extrude <face> <dist>, inset <face> <k>, subdivide, color <r> <g> <b>\n\n" +
-            "clear\nadd Cube\nextrude 3 12\ninset 3 0.1\ncolor 215 120 55\n"
+        JTextArea area = new JTextArea(
+            "# Скрипт генерации (нажмите Run)\n" +
+            "clear\n" +
+            "add Cube\n" +
+            "scale 1.4 1.0 1.1\n" +
+            "color 195 145 90\n"
         );
+        area.setBackground(new Color(28, 30, 34));
+        area.setForeground(new Color(140, 225, 160));
+        area.setCaretColor(Color.WHITE);
+        area.setFont(new Font("Consolas", Font.PLAIN, 13));
 
-        JPanel presets = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 6));
-        presets.setBackground(new Color(48, 48, 48));
-        JLabel lbl = new JLabel("Генераторы:");
-        lbl.setForeground(Color.WHITE);
-        presets.add(lbl);
+        JPanel presets = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
+        presets.add(new JLabel("Готовые плагины:"));
+        JButton bHouse = new JButton("Дом с крышей");
+        bHouse.addActionListener(e -> area.setText(
+            "clear\nadd Cube\nscale 1.4 1.0 1.1\ncolor 195 145 90\n" +
+            "add Cube\nmove 0 18 0\nscale 1.7 0.65 1.4\ninset 3 0.05\ncolor 165 55 45\n" +
+            "add Cube\nmove -4 -4 13.5\nscale 0.35 0.65 0.04\ncolor 85 45 20\n" +
+            "add Cube\nmove 7 1 13.5\nscale 0.45 0.45 0.04\ncolor 120 205 245\n"
+        ));
+        JButton bTower = new JButton("Башня");
+        bTower.addActionListener(e -> area.setText("clear\nadd Cylinder\nscale 0.8 1.5 0.8\ncolor 160 165 175\nadd Cone\nmove 0 28 0\ncolor 180 60 50\n"));
+        presets.add(bHouse); presets.add(bTower);
 
-        JButton pHouse = darkBtn("Дом с крышей");
-        pHouse.addActionListener(e -> editor.setText("clear\nadd Cube\nscale 1.4 1.0 1.2\nextrude 3 12\ninset 3 0.05\ncolor 210 155 95\n"));
-
-        JButton pRocket = darkBtn("Космо-ракета");
-        pRocket.addActionListener(e -> editor.setText("clear\nadd Cylinder\nscale 0.8 1.4 0.8\ncolor 220 225 235\nadd Cone\nmove 0 32 0\nscale 0.75 0.9 0.75\ncolor 230 70 50\n"));
-
-        JButton pCrystal = darkBtn("Кристалл");
-        pCrystal.addActionListener(e -> editor.setText("clear\nadd Cylinder\nscale 0.7 1.3 0.7\nextrude 17 12\ninset 17 0.05\nextrude 16 12\ninset 16 0.05\ncolor 85 185 245\n"));
-
-        presets.add(pHouse); presets.add(pRocket); presets.add(pCrystal);
-
-        JPanel bottom = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 8));
-        bottom.setBackground(new Color(48, 48, 48));
         JButton btnRun = new JButton("Выполнить скрипт (Run)");
         btnRun.setBackground(new Color(235, 130, 35));
-        btnRun.setForeground(Color.BLACK);
-        btnRun.setFont(new Font("Tahoma", Font.BOLD, 12));
         btnRun.addActionListener(e -> {
-            executeScript(editor.getText(), objects);
-            onSceneUpdated.run();
+            runScript(area.getText(), objects);
+            onChanged.run();
             dlg.dispose();
         });
-        JButton btnClose = darkBtn("Закрыть");
-        btnClose.addActionListener(e -> dlg.dispose());
-        bottom.add(btnClose); bottom.add(btnRun);
 
         dlg.add(presets, BorderLayout.NORTH);
-        dlg.add(new JScrollPane(editor), BorderLayout.CENTER);
-        dlg.add(bottom, BorderLayout.SOUTH);
+        dlg.add(new JScrollPane(area), BorderLayout.CENTER);
+        dlg.add(btnRun, BorderLayout.SOUTH);
         dlg.setVisible(true);
     }
 
-    private static JButton darkBtn(String text) {
-        JButton b = new JButton(text);
-        b.setBackground(new Color(65, 65, 65));
-        b.setForeground(Color.WHITE);
-        b.setFocusPainted(false);
-        return b;
-    }
-
-    static void executeScript(String code, List<MeshObject> objects) {
-        MeshObject active = objects.isEmpty() ? null : objects.get(objects.size() - 1);
-        int idx = objects.size() + 1;
-        for (String raw : code.split("\\r?\\n")) {
+    static void runScript(String code, List<MeshObject> objects) {
+        MeshObject cur = objects.isEmpty() ? null : objects.get(objects.size() - 1);
+        for (String raw : code.split("\n")) {
             String line = raw.trim();
             if (line.isEmpty() || line.startsWith("#")) continue;
-            String[] t = line.split("\\s+");
-            String cmd = t[0].toLowerCase();
+            String[] p = line.split("\\s+");
             try {
-                if (cmd.equals("clear")) { objects.clear(); active = null; }
-                else if (cmd.equals("add") && t.length >= 2) {
-                    String type = line.substring(4).trim();
-                    active = new MeshObject(type + "." + String.format("%03d", idx++), type);
-                    objects.add(active);
-                } else if (cmd.equals("move") && active != null && t.length >= 4) {
-                    active.pos = new Vec3(Double.parseDouble(t[1]), Double.parseDouble(t[2]), Double.parseDouble(t[3]));
-                } else if (cmd.equals("scale") && active != null && t.length >= 4) {
-                    active.scale = new Vec3(Double.parseDouble(t[1]), Double.parseDouble(t[2]), Double.parseDouble(t[3]));
-                } else if (cmd.equals("extrude") && active != null && t.length >= 3) {
-                    active.extrudeFace(Integer.parseInt(t[1]), Double.parseDouble(t[2]));
-                } else if (cmd.equals("inset") && active != null && t.length >= 3) {
-                    active.scaleFace(Integer.parseInt(t[1]), Double.parseDouble(t[2]));
-                } else if (cmd.equals("subdivide") && active != null) {
-                    active.subdivide();
-                } else if (cmd.equals("color") && active != null && t.length >= 4) {
-                    active.color = new Color(Integer.parseInt(t[1]), Integer.parseInt(t[2]), Integer.parseInt(t[3]));
+                switch (p[0].toLowerCase()) {
+                    case "clear": objects.clear(); cur = null; break;
+                    case "add": cur = new MeshObject(p[1] + "." + (objects.size() + 1), p[1]); objects.add(cur); break;
+                    case "move": if (cur != null) cur.pos = new Vec3(Double.parseDouble(p[1]), Double.parseDouble(p[2]), Double.parseDouble(p[3])); break;
+                    case "scale": if (cur != null) cur.scale = new Vec3(Double.parseDouble(p[1]), Double.parseDouble(p[2]), Double.parseDouble(p[3])); break;
+                    case "color": if (cur != null) cur.color = new Color(Integer.parseInt(p[1]), Integer.parseInt(p[2]), Integer.parseInt(p[3])); break;
+                    case "inset": if (cur != null) cur.scaleFace(Integer.parseInt(p[1]), Double.parseDouble(p[2])); break;
                 }
             } catch (Exception ignored) {}
         }
+    }
+}
+class PepakuraUnfoldDialog extends JDialog {
+    private boolean showFlaps = true;
+    private boolean showPairNumbers = true;
+    private double printScale = 2.2;
+
+    PepakuraUnfoldDialog(JFrame parent, MeshObject obj) {
+        super(parent, "Pepakura Designer — Развёртка на плоскость с нумерацией склейки (А4)", true);
+        setSize(940, 660);
+        setLocationRelativeTo(parent);
+        setLayout(new BorderLayout());
+
+        Map<String, Integer> edgePairIds = new HashMap<>();
+        int nextPairId = 1;
+        for (PolyFace f : obj.faces) {
+            for (int i = 0; i < f.v.length; i++) {
+                int a = f.v[i], b = f.v[(i + 1) % f.v.length];
+                String key = Math.min(a, b) + "_" + Math.max(a, b);
+                if (!edgePairIds.containsKey(key)) edgePairIds.put(key, nextPairId++);
+            }
+        }
+
+        JPanel sheet = new JPanel() {
+            @Override
+            protected void paintComponent(Graphics g0) {
+                super.paintComponent(g0);
+                Graphics2D g = (Graphics2D) g0;
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+                g.setColor(new Color(42, 45, 50));
+                g.fillRect(0, 0, getWidth(), getHeight());
+                int pw = 800, ph = 540;
+                int px = (getWidth() - pw) / 2, py = (getHeight() - ph) / 2;
+                g.setColor(Color.WHITE);
+                g.fillRect(px, py, pw, ph);
+                g.setColor(Color.BLACK);
+                g.drawRect(px, py, pw, ph);
+
+                g.setFont(new Font("Tahoma", Font.BOLD, 12));
+                g.drawString("РАЗВЁРТКА: " + obj.name + " | Одинаковые синие цифры на рёбрах = места склейки деталей", px + 16, py + 22);
+
+                int cols = Math.max(2, (int) Math.ceil(Math.sqrt(obj.faces.size())));
+                int cellW = (pw - 60) / cols;
+                int rows = (int) Math.ceil((double) obj.faces.size() / cols);
+                int cellH = (ph - 70) / Math.max(1, rows);
+
+                Set<Integer> flapPlaced = new HashSet<>();
+
+                for (int fi = 0; fi < obj.faces.size(); fi++) {
+                    PolyFace f = obj.faces.get(fi);
+                    if (f.v.length < 3) continue;
+
+                    Vec3 p0 = obj.toWorld(obj.verts.get(f.v[0]));
+                    Vec3 p1 = obj.toWorld(obj.verts.get(f.v[1]));
+                    Vec3 p2 = obj.toWorld(obj.verts.get(f.v[2]));
+                    Vec3 uAxis = p1.sub(p0).normalize();
+                    Vec3 normal = uAxis.cross(p2.sub(p0)).normalize();
+                    Vec3 vAxis = normal.cross(uAxis).normalize();
+
+                    double[] ux = new double[f.v.length];
+                    double[] uy = new double[f.v.length];
+                    double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+
+                    for (int i = 0; i < f.v.length; i++) {
+                        Vec3 d = obj.toWorld(obj.verts.get(f.v[i])).sub(p0);
+                        ux[i] = d.dot(uAxis) * printScale;
+                        uy[i] = d.dot(vAxis) * printScale;
+                        minX = Math.min(minX, ux[i]); maxX = Math.max(maxX, ux[i]);
+                        minY = Math.min(minY, uy[i]); maxY = Math.max(maxY, uy[i]);
+                    }
+
+                    int col = fi % cols, row = fi / cols;
+                    double cx = px + 30 + col * cellW + cellW / 2.0 - (minX + maxX) / 2.0;
+                    double cy = py + 45 + row * cellH + cellH / 2.0 - (minY + maxY) / 2.0;
+
+                    java.awt.geom.Path2D poly = new java.awt.geom.Path2D.Double();
+                    for (int i = 0; i < f.v.length; i++) {
+                        double sx = cx + ux[i], sy = cy + uy[i];
+                        if (i == 0) poly.moveTo(sx, sy); else poly.lineTo(sx, sy);
+                    }
+                    poly.closePath();
+
+                    g.setColor(new Color(obj.color.getRed(), obj.color.getGreen(), obj.color.getBlue(), 65));
+                    g.fill(poly);
+
+                    for (int i = 0; i < f.v.length; i++) {
+                        int n = (i + 1) % f.v.length;
+                        int a = f.v[i], b = f.v[n];
+                        String key = Math.min(a, b) + "_" + Math.max(a, b);
+                        int pairId = edgePairIds.getOrDefault(key, 0);
+
+                        double x1 = cx + ux[i], y1 = cy + uy[i];
+                        double x2 = cx + ux[n], y2 = cy + uy[n];
+                        double dx = x2 - x1, dy = y2 - y1;
+                        double len = Math.hypot(dx, dy);
+                        if (len < 8) continue;
+
+                        double nx = dy / len * 9.0, ny = -dx / len * 9.0;
+
+                        if (showFlaps && len >= 14 && !flapPlaced.contains(pairId)) {
+                            flapPlaced.add(pairId);
+                            g.setColor(new Color(110, 120, 135));
+                            g.setStroke(new BasicStroke(1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, new float[]{4f, 3f}, 0f));
+                            java.awt.geom.Path2D flap = new java.awt.geom.Path2D.Double();
+                            flap.moveTo(x1, y1);
+                            flap.lineTo(x1 + dx * 0.18 + nx, y1 + dy * 0.18 + ny);
+                            flap.lineTo(x2 - dx * 0.18 + nx, y2 - dy * 0.18 + ny);
+                            flap.lineTo(x2, y2);
+                            g.draw(flap);
+                        }
+
+                        if (showPairNumbers && pairId > 0) {
+                            g.setColor(new Color(20, 85, 195));
+                            g.setFont(new Font("Tahoma", Font.BOLD, 9));
+                            int tx = (int) ((x1 + x2) / 2.0 - nx * 0.75) - 4;
+                            int ty = (int) ((y1 + y2) / 2.0 - ny * 0.75) + 3;
+                            g.drawString(String.valueOf(pairId), tx, ty);
+                        }
+                    }
+
+                    g.setColor(Color.BLACK);
+                    g.setStroke(new BasicStroke(1.6f));
+                    g.draw(poly);
+                    g.setFont(new Font("Tahoma", Font.BOLD, 10));
+                    g.drawString("Грань " + (fi + 1), (int) (cx + (minX + maxX) / 2.0 - 16), (int) (cy + (minY + maxY) / 2.0 + 4));
+                }
+            }
+        };
+
+        JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 6));
+        bar.setBackground(new Color(36, 36, 36));
+
+        JCheckBox chkFlaps = new JCheckBox("Клапаны склейки", true);
+        chkFlaps.setForeground(Color.WHITE);
+        chkFlaps.setBackground(new Color(36, 36, 36));
+        chkFlaps.addActionListener(e -> { showFlaps = chkFlaps.isSelected(); sheet.repaint(); });
+
+        JCheckBox chkNums = new JCheckBox("Номера парных рёбер", true);
+        chkNums.setForeground(Color.WHITE);
+        chkNums.setBackground(new Color(36, 36, 36));
+        chkNums.addActionListener(e -> { showPairNumbers = chkNums.isSelected(); sheet.repaint(); });
+
+        JSlider slScale = new JSlider(10, 45, 22);
+        slScale.addChangeListener(e -> { printScale = slScale.getValue() / 10.0; sheet.repaint(); });
+
+        JButton btnSavePng = new JButton("Сохранить выкройку (.PNG для печати А4)");
+        btnSavePng.setBackground(new Color(235, 130, 35));
+        btnSavePng.addActionListener(e -> {
+            File f = new File(obj.name + "_Razvertka_A4.png");
+            java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(sheet.getWidth(), sheet.getHeight(), java.awt.image.BufferedImage.TYPE_INT_RGB);
+            sheet.paint(img.getGraphics());
+            try {
+                javax.imageio.ImageIO.write(img, "png", f);
+                JOptionPane.showMessageDialog(this, "Развёртка сохранена в файл:\n" + f.getAbsolutePath());
+            } catch (Exception ex) {
+                JOptionPane.showMessageDialog(this, "Ошибка сохранения: " + ex.getMessage());
+            }
+        });
+
+        bar.add(chkFlaps);
+        bar.add(chkNums);
+        bar.add(new JLabel("<html><font color='white'>Масштаб:</font></html>"));
+        bar.add(slScale);
+        bar.add(btnSavePng);
+
+        add(sheet, BorderLayout.CENTER);
+        add(bar, BorderLayout.SOUTH);
     }
 }
