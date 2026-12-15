@@ -35,7 +35,7 @@ class CosmoMeshFrame extends JFrame {
     private final Color BL_TEXT = new Color(225, 225, 225);
 
     CosmoMeshFrame() {
-        setTitle("CosmoMesh 3D v2.3 — Полигональное моделирование [Scene.cmesh]");
+        setTitle("CosmoMesh 3D v2.4 — Моделирование и Развёртка (Pepakura) [Scene.cmesh]");
         setIconImage(createBlenderLogo());
         Dimension scr = Toolkit.getDefaultToolkit().getScreenSize();
         setSize(Math.min(1240, scr.width - 20), Math.min(760, scr.height - 40));
@@ -70,6 +70,10 @@ class CosmoMeshFrame extends JFrame {
             }
             if (e.isControlDown() && code == KeyEvent.VK_S) {
                 exportFile(true);
+                return true;
+            }
+            if (code == KeyEvent.VK_P && viewport.activeObj != null) {
+                new PepakuraUnfoldDialog(this, viewport.activeObj).setVisible(true);
                 return true;
             }
             if (code == KeyEvent.VK_Z) {
@@ -127,6 +131,9 @@ class CosmoMeshFrame extends JFrame {
             viewport.activeObj = objects.isEmpty() ? null : objects.get(0);
             refreshOutliner(); syncUIFromSelection(); viewport.repaint();
         })));
+        mFile.add(darkItem("Развёртка на плоскость А4 (Pepakura) [P]...", () -> {
+            if (viewport.activeObj != null) new PepakuraUnfoldDialog(this, viewport.activeObj).setVisible(true);
+        }));
         mFile.add(darkItem("Save / Export [Ctrl+S]...", () -> exportFile(true)));
         mFile.addSeparator();
         mFile.add(darkItem("Quit (Выход)", () -> System.exit(0)));
@@ -135,6 +142,8 @@ class CosmoMeshFrame extends JFrame {
         for (String p : new String[]{"Plane", "Cube", "UV Sphere", "Cylinder", "Cone", "Torus"}) {
             mAdd.add(darkItem("Mesh -> " + p, () -> addPrimitive(p)));
         }
+        mAdd.addSeparator();
+        mAdd.add(darkItem("Конструктор своей фигуры (Многогранник / Звезда)...", this::createCustomPolygonMesh));
 
         JMenu mMesh = darkMenu("Mesh & Modifiers");
         mMesh.add(darkItem("Extrude Face [E] (Выдавить)", this::extrudeSelectedFace));
@@ -197,6 +206,9 @@ class CosmoMeshFrame extends JFrame {
         modeBar.add(editToolsPanel);
         modeBar.add(new JSeparator(SwingConstants.VERTICAL));
         modeBar.add(btnWire);
+        modeBar.add(blenderBtn("Развёртка [P]", true, () -> {
+            if (viewport.activeObj != null) new PepakuraUnfoldDialog(this, viewport.activeObj).setVisible(true);
+        }));
         modeBar.add(blenderBtn("Save / Export...", false, () -> exportFile(true)));
 
         top.add(mb, BorderLayout.NORTH);
@@ -207,32 +219,45 @@ class CosmoMeshFrame extends JFrame {
         JPanel left = new JPanel();
         left.setLayout(new BoxLayout(left, BoxLayout.Y_AXIS));
         left.setBackground(BL_DARK);
-        left.setPreferredSize(new Dimension(115, 0));
+        left.setPreferredSize(new Dimension(118, 0));
         left.setBorder(new MatteBorder(0, 0, 0, 1, BL_BORDER));
 
         left.add(sectionLbl("  Add Mesh"));
         for (String p : new String[]{"Cube", "Plane", "UV Sphere", "Cylinder", "Cone", "Torus"}) {
             JButton b = blenderBtn("+ " + p, false, () -> addPrimitive(p));
-            b.setMaximumSize(new Dimension(107, 25));
+            b.setMaximumSize(new Dimension(110, 24));
             b.setAlignmentX(Component.CENTER_ALIGNMENT);
             left.add(b);
             left.add(Box.createVerticalStrut(3));
         }
 
-        left.add(Box.createVerticalStrut(8));
-        left.add(sectionLbl("  Modifiers"));
-        JButton btnMir = blenderBtn("Mirror (Зеркало)", true, this::mirrorActiveObject);
-        btnMir.setMaximumSize(new Dimension(107, 25));
+        JButton btnCustomPoly = blenderBtn("+ Своя фигура", true, this::createCustomPolygonMesh);
+        btnCustomPoly.setMaximumSize(new Dimension(110, 25));
+        btnCustomPoly.setAlignmentX(Component.CENTER_ALIGNMENT);
+        left.add(btnCustomPoly);
+
+        left.add(Box.createVerticalStrut(6));
+        left.add(sectionLbl("  Tools & Unfold"));
+        JButton btnMir = blenderBtn("Mirror (Зеркало)", false, this::mirrorActiveObject);
+        btnMir.setMaximumSize(new Dimension(110, 24));
         btnMir.setAlignmentX(Component.CENTER_ALIGNMENT);
         left.add(btnMir);
         left.add(Box.createVerticalStrut(3));
 
         JButton btnKnifeLeft = blenderBtn("Разрез (Knife)", false, this::knifeCutMesh);
-        btnKnifeLeft.setMaximumSize(new Dimension(107, 25));
+        btnKnifeLeft.setMaximumSize(new Dimension(110, 24));
         btnKnifeLeft.setAlignmentX(Component.CENTER_ALIGNMENT);
         left.add(btnKnifeLeft);
+        left.add(Box.createVerticalStrut(3));
 
-        left.add(Box.createVerticalStrut(8));
+        JButton btnUnfold = blenderBtn("Развёртка (А4)", true, () -> {
+            if (viewport.activeObj != null) new PepakuraUnfoldDialog(this, viewport.activeObj).setVisible(true);
+        });
+        btnUnfold.setMaximumSize(new Dimension(110, 25));
+        btnUnfold.setAlignmentX(Component.CENTER_ALIGNMENT);
+        left.add(btnUnfold);
+
+        left.add(Box.createVerticalStrut(6));
         left.add(sectionLbl("  Camera View"));
         left.add(navBtn("Front [F1]", 0, 0));
         left.add(navBtn("Right [F2]", 90, 0));
@@ -243,7 +268,7 @@ class CosmoMeshFrame extends JFrame {
 
     private JButton navBtn(String text, double yaw, double pitch) {
         JButton b = blenderBtn(text, false, () -> { viewport.camYaw = yaw; viewport.camPitch = pitch; viewport.repaint(); });
-        b.setMaximumSize(new Dimension(107, 23));
+        b.setMaximumSize(new Dimension(110, 22));
         b.setAlignmentX(Component.CENTER_ALIGNMENT);
         return b;
     }
@@ -333,7 +358,7 @@ class CosmoMeshFrame extends JFrame {
         JPanel sb = new JPanel(new BorderLayout());
         sb.setBackground(BL_DARK);
         sb.setBorder(new MatteBorder(1, 0, 0, 0, BL_BORDER));
-        statusLabel = new JLabel("  Бинды: Tab — Edit/Object | 1/2/3 — Верш/Рёбра/Грани | E — Extrude | I — Inset | K — Разрез (Knife) | Z — Сетка | Ctrl+S — Сохранить");
+        statusLabel = new JLabel("  Бинды: Tab — Edit Mode | E — Extrude | I — Inset | K — Разрез | P — Развёртка (Pepakura А4) | Z — Сетка | Ctrl+S — Сохранить");
         statusLabel.setForeground(new Color(180, 180, 180));
         statusLabel.setFont(new Font("Tahoma", Font.PLAIN, 11));
         statusLabel.setPreferredSize(new Dimension(0, 22));
@@ -418,7 +443,7 @@ class CosmoMeshFrame extends JFrame {
         if (viewport.editMode && viewport.selectType == 0 && viewport.selectedVert >= 0 && viewport.selectedVert < o.verts.size()) {
             Vec3 v = o.verts.get(viewport.selectedVert);
             spX.setValue(roundVal(v.x)); spY.setValue(roundVal(v.y)); spZ.setValue(roundVal(v.z));
-            statusLabel.setText("  Edit Mode: Вершина #" + viewport.selectedVert + " | [Tab] — выход | [K] — Разрез (Knife)");
+            statusLabel.setText("  Edit Mode: Вершина #" + viewport.selectedVert + " | [Tab] — выход | [P] — Развёртка (А4)");
         } else if (viewport.editMode && viewport.selectType == 1 && viewport.edgeV1 >= 0 && viewport.edgeV2 >= 0) {
             Vec3 mid = o.verts.get(viewport.edgeV1).add(o.verts.get(viewport.edgeV2)).mul(0.5);
             spX.setValue(roundVal(mid.x)); spY.setValue(roundVal(mid.y)); spZ.setValue(roundVal(mid.z));
@@ -432,7 +457,7 @@ class CosmoMeshFrame extends JFrame {
                     ? "  Edit Mode: Полигон #" + viewport.selectedFace + " — нажмите [E] (Extrude), [I] (Inset) или [K] (Knife)!"
                     : "  Edit Mode [Face Select]: Кликните по грани модели");
             } else {
-                statusLabel.setText("  Object Mode: " + o.name + " | [Tab] — Edit Mode | [Z] — Сетка | [F1-F4] — Виды");
+                statusLabel.setText("  Object Mode: " + o.name + " | [Tab] — Edit Mode | [P] — Развёртка (Pepakura А4)");
             }
         }
         updatingUI = false;
@@ -457,6 +482,52 @@ class CosmoMeshFrame extends JFrame {
             o.scale = new Vec3(((Number) spScaleX.getValue()).doubleValue(), ((Number) spScaleY.getValue()).doubleValue(), ((Number) spScaleZ.getValue()).doubleValue());
         }
         viewport.repaint();
+    }
+
+    private void createCustomPolygonMesh() {
+        JSpinner spSides = new JSpinner(new SpinnerNumberModel(5, 3, 16, 1));
+        JSpinner spTopScale = new JSpinner(new SpinnerNumberModel(0.6, 0.0, 2.0, 0.1));
+        JSpinner spHeight = new JSpinner(new SpinnerNumberModel(24, 6, 80, 2));
+        JCheckBox chkStar = new JCheckBox("Форма звезды (чередование лучей)", false);
+
+        JPanel p = new JPanel(new GridLayout(4, 2, 6, 6));
+        p.add(new JLabel("Количество граней (3..16):")); p.add(spSides);
+        p.add(new JLabel("Сужение верха (0 = пирамида):")); p.add(spTopScale);
+        p.add(new JLabel("Высота фигуры (мм):")); p.add(spHeight);
+        p.add(new JLabel("Режим контура:")); p.add(chkStar);
+
+        if (JOptionPane.showConfirmDialog(this, p, "Конструктор своей 3D-фигуры", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
+
+        int sides = ((Number) spSides.getValue()).intValue();
+        double topSc = ((Number) spTopScale.getValue()).doubleValue();
+        double h = ((Number) spHeight.getValue()).doubleValue();
+        boolean star = chkStar.isSelected();
+
+        MeshObject obj = new MeshObject("CustomPoly." + String.format("%03d", objCounter++), "Custom");
+        obj.verts.clear();
+        obj.faces.clear();
+
+        int pts = star ? sides * 2 : sides;
+        for (int i = 0; i < pts; i++) {
+            double a = 2 * Math.PI * i / pts;
+            double r = (star && i % 2 == 1) ? 6.5 : 13.0;
+            obj.verts.add(new Vec3(Math.cos(a) * r, -h / 2.0, Math.sin(a) * r));
+            obj.verts.add(new Vec3(Math.cos(a) * r * topSc, h / 2.0, Math.sin(a) * r * topSc));
+        }
+
+        int[] bot = new int[pts], top = new int[pts];
+        for (int i = 0; i < pts; i++) {
+            int n = (i + 1) % pts;
+            obj.faces.add(new PolyFace(i * 2, i * 2 + 1, n * 2 + 1, n * 2));
+            bot[pts - 1 - i] = i * 2;
+            top[i] = i * 2 + 1;
+        }
+        obj.faces.add(new PolyFace(bot));
+        if (topSc > 0.05) obj.faces.add(new PolyFace(top));
+
+        objects.add(obj);
+        viewport.activeObj = obj;
+        refreshOutliner(); syncUIFromSelection(); viewport.repaint();
     }
 
     private void mirrorActiveObject() {
